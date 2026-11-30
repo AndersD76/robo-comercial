@@ -10647,9 +10647,13 @@ def _trafego_pageview(resp):
                 if getattr(g, 'tv_vid_novo', None):
                     resp.set_cookie('tv_vid', g.tv_vid_novo, max_age=365 * 86400,
                                     secure=request.is_secure, httponly=True, samesite='Lax')
-            for exp, v in (getattr(g, 'experimentos', None) or {}).items():
-                _evento('experimento_exposto', session.get('user_id'), exp=exp,
-                        variante=v, path=request.path[:120])
+            # robô sem nome (UA genérico ou vazio) também fica fora do A/B: antes
+            # ~80% das exposições eram de robô (regra 12 do prompt v2). h=1 marca
+            # a exposição já filtrada; receita.experimentos só conta essas.
+            if ua and not any(b in ua for b in _BOT_UA):
+                for exp, v in (getattr(g, 'experimentos', None) or {}).items():
+                    _evento('experimento_exposto', session.get('user_id'), exp=exp,
+                            variante=v, path=request.path[:120], h=1)
         html = resp.get_data(as_text=True)
         if '</body>' in html and '/api/t/cta' not in html:
             extra = (_TRAF_PRE_SCRIPT if pre else '') + _TRAF_SCRIPT

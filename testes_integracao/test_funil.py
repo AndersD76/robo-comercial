@@ -37,8 +37,9 @@ def test_funil_mede_ativacao_e_fila_de_contato_humano():
     conn = A._conn()
     try:
         c = conn.cursor()
-        funil.criar_tabelas(c)
+        c.execute("ALTER TABLE users DROP COLUMN IF EXISTS contato_em")   # banco novo: a ativação roda antes do funil
         ativacao.criar_tabelas(c)
+        funil.criar_tabelas(c)
         conn.commit()
         assert ativacao.marcar_contato(c) >= 1
         assert ativacao.montar_fila(c) >= 1
@@ -94,6 +95,27 @@ def test_canal_direto_gera_prospects_e_respeita_a_saida():
         conn.close()
     enviado = sql("SELECT passo, proximo_em > now() AS futuro FROM prospects WHERE status = 'enviado'")[0]
     assert enviado['passo'] == 1 and enviado['futuro']                          # próximo toque em D+2
+
+
+def test_ab_so_compara_exposicoes_sem_robo():
+    import receita
+    _exec(A._TRAF_SQL,
+          "DELETE FROM eventos WHERE nome = 'experimento_exposto'",
+          # 50 exposições antigas (com robô) e um clique antigo: ficam fora da comparação
+          *[("INSERT INTO eventos (nome, props, criado_em) VALUES ('experimento_exposto', %s, now() - interval '3 days')",
+             (json.dumps({'exp': 'pseo_cta', 'variante': 'a'}),)) for _ in range(50)],
+          *[("INSERT INTO eventos (nome, props) VALUES ('experimento_exposto', %s)",
+             (json.dumps({'exp': 'pseo_cta', 'variante': v, 'h': 1}),)) for v in 'aab'])
+    _exec("DELETE FROM cta_cliques WHERE cta LIKE 'pseo-topo-%'",
+          "INSERT INTO cta_cliques (path, cta, created_at) VALUES ('/empresas/x/y', 'pseo-topo-a', now() - interval '3 days')",
+          "INSERT INTO cta_cliques (path, cta) VALUES ('/empresas/x/y', 'pseo-topo-a')")
+    conn = A._conn()
+    try:
+        linhas = {x['v']: x for x in receita.experimentos(conn.cursor())}
+    finally:
+        conn.close()
+    assert linhas['a']['expostos'] == 2 and linhas['b']['expostos'] == 1
+    assert linhas['a']['cliques'] == 1                                         # o clique antigo não conta
 
 
 def test_painel_mostra_o_funil_e_as_filas():

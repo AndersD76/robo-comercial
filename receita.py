@@ -94,20 +94,24 @@ def experimentos(cur):
     if not _existe(cur, 'eventos'):
         return []
     linhas = {}
+    # só exposições com robô filtrado (h=1, desde 30/11/2026); cliques e
+    # cadastros contam a partir do mesmo instante, para a taxa comparar iguais
+    desde = """COALESCE((SELECT MIN(criado_em) FROM eventos
+                         WHERE nome = 'experimento_exposto' AND props ? 'h'), now())"""
     for r in _q(cur, """SELECT props->>'exp' AS exp, props->>'variante' AS v, COUNT(*) AS n
-                        FROM eventos WHERE nome = 'experimento_exposto' GROUP BY 1, 2"""):
+                        FROM eventos WHERE nome = 'experimento_exposto' AND props ? 'h' GROUP BY 1, 2"""):
         linhas[(r['exp'], r['v'])] = {'exp': r['exp'], 'v': r['v'], 'expostos': r['n'],
                                       'cliques': 0, 'cadastros': 0}
     if _existe(cur, 'cta_cliques'):
-        for r in _q(cur, """SELECT cta, COUNT(*) AS n FROM cta_cliques
-                            WHERE cta LIKE 'pseo-topo-%%' GROUP BY 1"""):
+        for r in _q(cur, f"""SELECT cta, COUNT(*) AS n FROM cta_cliques
+                             WHERE cta LIKE 'pseo-topo-%%' AND created_at >= {desde} GROUP BY 1"""):
             chave = ('pseo_cta', r['cta'].rsplit('-', 1)[-1])
             if chave in linhas:
                 linhas[chave]['cliques'] = r['n']
     for r in _q(cur, """SELECT e.key AS exp, e.value AS v, COUNT(*) AS n FROM eventos,
                                jsonb_each_text(props->'experimentos') e
                         WHERE nome = 'signup_completed' AND jsonb_typeof(props->'experimentos') = 'object'
-                          AND e.value IS NOT NULL GROUP BY 1, 2"""):
+                          AND e.value IS NOT NULL AND criado_em >= """ + desde + """ GROUP BY 1, 2"""):
         if (r['exp'], r['v']) in linhas:
             linhas[(r['exp'], r['v'])]['cadastros'] = r['n']
     for x in linhas.values():

@@ -22,6 +22,8 @@ DDL = [
         status TEXT DEFAULT 'pendente', criado_em TIMESTAMPTZ DEFAULT now(), contatado_em TIMESTAMPTZ,
         alertado_em TIMESTAMPTZ)""",
     "CREATE INDEX IF NOT EXISTS idx_contatos_humanos_status ON contatos_humanos (status, prioridade DESC)",
+    # a etapa de ativação roda antes da do funil: não depende dela para a coluna
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS contato_em TIMESTAMPTZ",
 ]
 PRIORIDADE_ALERTA = 80   # cota cheia e lead de encaixe alto: alerta na hora
 

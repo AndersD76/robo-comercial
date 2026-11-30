@@ -80,6 +80,22 @@ def test_experimento_estavel_por_visitante_e_respeita_recusa():
         assert not hasattr(app.g, 'experimentos')
 
 
+def test_exposicao_do_ab_ignora_robo_sem_nome(monkeypatch, fila):
+    """Regra 12 do prompt v2: robô genérico ou sem User-Agent não entra no
+    denominador do A/B (antes ~80% das exposições eram de robô)."""
+    evs = []
+    monkeypatch.setattr(app, '_evento', lambda nome, uid=None, **p: evs.append((nome, p)))
+    for ua, conta in (('python-requests/2.32', 0), ('', 0), ('Mozilla/5.0 (compatible; Scrapy/2.11)', 0), (CHROME, 1)):
+        evs.clear()
+        with app.app.test_request_context('/empresas/usinagem/caxias-do-sul-rs',
+                                          headers={'User-Agent': ua, 'Cookie': 'tv_vid=v1'}):
+            app.variante('pseo_cta')
+            app._trafego_pageview(app.app.response_class('<html><body>x</body></html>', mimetype='text/html'))
+        expos = [p for n, p in evs if n == 'experimento_exposto']
+        assert len(expos) == conta, ua
+        assert all(p.get('h') == 1 for p in expos)               # marca de exposição já filtrada
+
+
 def test_descadastro_em_um_clique(monkeypatch, fila):
     feitos = []
 
