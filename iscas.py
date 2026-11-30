@@ -202,6 +202,10 @@ def roi(params, ctx=None):
 # ---------------------------------------------------------------------------
 # 4. Cliente ideal (ICP) com a contagem real da base
 # ---------------------------------------------------------------------------
+REGIAO_DA_UF = {**{u: 'sul' for u in ('PR', 'SC', 'RS')}, **{u: 'sudeste' for u in ('SP', 'RJ', 'MG', 'ES')},
+                **{u: 'centro-oeste' for u in ('GO', 'MT', 'MS', 'DF')},
+                **{u: 'nordeste' for u in ('BA', 'SE', 'AL', 'PE', 'PB', 'RN', 'CE', 'PI', 'MA')},
+                **{u: 'norte' for u in ('TO', 'PA', 'AP', 'RR', 'AM', 'AC', 'RO')}}
 PORTES = {'todos': 'Todos os portes', '01': 'Microempresa', '03': 'Pequena (EPP)', '05': 'Média ou grande'}
 
 
@@ -242,7 +246,9 @@ def icp(params, ctx=None):
                  f'(cidade, tempo de mercado, segmento) e só depois diga como você ajuda {cargo} '
                  + (f'com {dor}' if dor else 'a vender mais') + '.</p>')
     return {'tela': tela, 'completo': completo, 'resumo': f'ICP: {info["label"]} em {onde}',
-            'dados': {'segmento': seg, 'uf': uf, 'porte': porte, 'empresas': n}}
+            'dados': {'segmento': seg, 'uf': uf, 'porte': porte, 'empresas': n},
+            # o teste começa com a região do ICP já escolhida
+            'cadastro': {'regiao': REGIAO_DA_UF.get(uf, 'brasil_todo')}}
 
 
 # ---------------------------------------------------------------------------

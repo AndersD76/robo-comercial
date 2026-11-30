@@ -77,6 +77,10 @@ TAXONOMIA_EVENTOS = {
     'lead_capturado': {'origem': 'servidor', 'props': PROPS_PAGINA, 'ga4_conversao': True},
     'cta_produto_clicado': {'origem': 'navegador', 'props': PROPS_PAGINA + ('cta',), 'ga4_conversao': False},
     'paywall_viewed': {'origem': 'navegador', 'props': ('origem', 'plano'), 'ga4_conversao': False},
+    # funil de assinaturas (funil.py). Nomes do prompt v2 ↔ eventos que já
+    # existiam: trial_iniciado = signup_completed, ativado = users.aha_em +
+    # users.contato_em (hipótese), pago = payment_succeeded (webhook/consulta MP)
+    'visitante_qualificado': {'origem': 'navegador', 'props': ('canal', 'estagio', 'lp'), 'ga4_conversao': True},
     'signup_completed': {'origem': 'servidor', 'props': ('plano',), 'ga4_conversao': True},
     'checkout_started': {'origem': 'servidor', 'props': ('plano', 'metodo'), 'ga4_conversao': False},
     'payment_succeeded': {'origem': 'servidor', 'props': ('plano', 'valor'), 'ga4_conversao': True},

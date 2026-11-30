@@ -21,6 +21,7 @@ import conteudo_motor as cm
 import crescimento as cfg
 import gerador_conteudo as gen
 import iscas
+import funil
 import mapa_buscas
 import sementes_conteudo as sem
 import sequencias as seq
@@ -175,25 +176,37 @@ def passada(m, agora=None, forcar=()):
                 falta_cnae = c.fetchone()['falta']
             etapa('dados', (nunca('dados') and agora.hour >= 4) or falta_cnae, lambda: preparar_dados(m, c))
             etapa('reavaliar', nunca('reavaliar'), lambda: reavaliar(m, c))
+            etapa('mapa_estagio', nunca('mapa_estagio'), lambda: mapa_buscas.atualizar_estagios(c))
             etapa('podar_satelites', True, lambda: mapa_buscas.podar_satelites(c))
             c.execute("SELECT COUNT(*) AS n FROM conteudo_paginas WHERE tipo = 'satelite'")
             etapa('satelites', c.fetchone()['n'] < 200 and nunca('satelites', 0.25),
                   lambda: sem.semear(c, [], mapa_buscas.alvos_satelites(c, 200)))
-            etapa('primeira_onda', _sem_ondas(c), lambda: cm.publicar_onda(c, limite_total=ONDA_TAMANHO))
+            # funil de assinaturas (prompt v2): mede, diagnostica e decide o que
+            # pode ser gerado e publicado; ativação e fila de contato humano
+            etapa('ativacao', True, lambda: ativacao_passada(m, c))
+            etapa('funil', nunca('funil', 0.25), lambda: funil_passada(c, agora))
+            pol = politica_atual(c)
+            tipos_ok = funil.tipos_liberados(pol)
+            teto = {t: pol['T2_limite_semana'] for t, e in funil.ESTAGIO_DO_TIPO.items()
+                    if e == 'T2' and pol.get('T2_limite_semana')}
+            etapa('primeira_onda', _sem_ondas(c),
+                  lambda: cm.publicar_onda(c, limite_total=ONDA_TAMANHO, tipos=tipos_ok, teto_tipo=teto))
             cliente = _cliente_ia()
             if cliente:
                 ctx = _contexto_fn(m, c)
                 etapa('lotes', True, lambda: gen.processar_lotes(conn, cliente, ctx, _avaliador(m)))
-                etapa('gerar', nunca('gerar') and agora.hour >= 10, lambda: gen.enviar_lote(conn, cliente, ctx))
+                etapa('gerar', nunca('gerar') and agora.hour >= 10,
+                      lambda: gen.enviar_lote(conn, cliente, ctx, tipos=tipos_ok))
                 etapa('convidados', nunca('convidados') and agora.hour >= 11, lambda: artigos_convidados(c, cliente))
             etapa('distribuicao', True, lambda: distribuicao(c))
+            etapa('canal_direto', nunca('canal_direto'), lambda: canal_direto_passada(m, c))
             etapa('linha_base', nunca('linha_base') and agora.hour >= 7,
                   lambda: cfg.gravar_linha_base(c, agora.date(), cfg.linha_base_hoje(c, agora.date()), 'telemetria+gsc'))
             etapa('ga4', nunca('ga4') and agora.hour >= 7, lambda: ga4_ingerir(c))
             etapa('alertas', nunca('alertas') and agora.hour >= 8, lambda: alertas(m, c))
             etapa('resumo', agora.weekday() == 0 and agora.hour >= 8 and nunca('resumo', 6), lambda: resumo_semanal(m, c))
             etapa('onda', agora.weekday() == 0 and agora.hour >= 9 and nunca('onda', 6),
-                  lambda: cm.publicar_onda(c, limite_total=ONDA_TAMANHO))
+                  lambda: cm.publicar_onda(c, limite_total=ONDA_TAMANHO, tipos=tipos_ok, teto_tipo=teto))
             etapa('medir_ondas', nunca('medir_ondas', 6) and agora.hour >= 9, lambda: medir_ondas(c))
             etapa('sitemap_gsc', nunca('sitemap_gsc', 7) and agora.hour >= 9, lambda: enviar_sitemap_gsc())
         finally:
@@ -216,6 +229,96 @@ def passada(m, agora=None, forcar=()):
         return feito
     finally:
         conn.close()
+
+
+MUDANCAS_ETAPA4 = [
+    ('ativacao', 'E-mail "semleads": 24 h sem lead oferece ajuda para ajustar a configuração',
+     '47% dos testes de 90 dias nunca receberam lead (28 de 33 antes da correção de 09/11)',
+     'testes com aha em 48 h', 'v2:semleads'),
+    ('ativacao', 'E-mail "contato": leads chegaram e nenhum foi contatado em 2 dias',
+     'só 6 de 70 testes contataram algum lead; o valor comprado é o contato feito',
+     'users.contato_em (ativação proposta)', 'v2:contato'),
+    ('ativacao', 'Robô religado sozinho em teste vigente com termos e nenhuma busca',
+     '2 testes vigentes (18 e 19/11) nunca buscaram', 'testes com primeira busca', 'v2:resgate'),
+    ('oferta', 'Fila "contatar agora" com mensagem pronta: cota cheia, leads sem contato, teste acabando, sem leads',
+     'B2B de nicho converte mais com contato humano; 18 bateram a cota e ninguém abriu o pagamento',
+     'checkout_started e payment_succeeded por teste', 'v2:fila'),
+    ('oferta', 'Modal de upgrade abre sozinho (1 vez por dia) quando a cota do teste enche ou o teste acaba',
+     'só 1 paywall_viewed em 90 dias com 18 cotas cheias: a oferta não aparecia no momento de valor',
+     'paywall_viewed e checkout_started', 'v2:modal'),
+    ('conteudo', 'Ondas condicionadas ao funil: T1 sempre; T2 e T3 só com as condições da Etapa 8',
+     'gargalo é teste → pago; mais tráfego de topo não vira assinatura', 'cadastro por estágio', 'v2:ondas'),
+]
+
+
+def ativacao_passada(m, c):
+    import ativacao
+    ativacao.criar_tabelas(c)
+    c.connection.commit()
+    saida = {'contato_marcado': ativacao.marcar_contato(c)}
+    religados = []
+    for s in ativacao.testes_sem_busca(c)[:5]:
+        try:
+            if not m._proc_running(s, 'busca'):
+                m._iniciar_bot(s, 'busca')
+                religados.append(s)
+        except Exception:
+            m.logger.exception(f'ativação: não religou o robô de {s}')
+    saida['robos_religados'] = len(religados)
+    saida['fila_nova'] = ativacao.montar_fila(c)
+    itens = ativacao.alertas_pendentes(c)
+    if itens and os.environ.get('ALERTAS_EMAIL', '').strip():
+        ok = m._send_system_email(os.environ['ALERTAS_EMAIL'].strip(),
+                                  f'Contatar agora: {len(itens)} pessoa(s) com prioridade alta',
+                                  seq._layout('Contatar agora', ativacao.html_alerta(itens), None))
+        if ok:
+            c.execute('UPDATE contatos_humanos SET alertado_em = now() WHERE id = ANY(%s)', ([i['id'] for i in itens],))
+            c.connection.commit()
+            saida['alertados'] = len(itens)
+    return saida
+
+
+def funil_passada(c, agora):
+    funil.criar_tabelas(c)
+    for area, mud, hip, met, ref in MUDANCAS_ETAPA4:
+        funil.registrar_mudanca(c, area, mud, hip, met, ref)
+    c.connection.commit()
+    med = {d: funil.medir(c, d) for d in (7, 30, 90)}
+    meta = funil.meta_do_mes(med[30], funil.meta_configurada())
+    funil.gravar(c, agora.date(), med, meta)
+    g, motivo, insuf = funil.gargalo(med[90])
+    pol = funil.politica_ondas(c, med[90])
+    regras = funil.regras(med[90], med[30])
+    c.execute("""INSERT INTO conteudo_execucoes (etapa, resultado) VALUES ('politica_ondas', %s)
+                 ON CONFLICT (etapa) DO UPDATE SET em = now(), resultado = EXCLUDED.resultado""",
+              (json.dumps({'politica': pol, 'regras': regras}, ensure_ascii=False, default=str),))
+    c.connection.commit()
+    t = med[30]['total']
+    return {'gargalo': g, 'insuficiente': insuf, 'qualificados_30d': t['qualificados'], 'cadastros_30d': t['cadastros'],
+            'pagantes_30d': t['pagantes'], 'politica': {k: pol[k] for k in ('T1', 'T2', 'T3')}}
+
+
+def canal_direto_passada(m, c):
+    import canal_direto
+    canal_direto.criar_tabelas(c)
+    c.connection.commit()
+    c.execute("SELECT COUNT(*) AS n FROM prospects WHERE status IN ('novo', 'enviado')")
+    novos = 0
+    if c.fetchone()['n'] < 300:
+        novos = canal_direto.gerar(c, list(m.CNAE_B2B), por_segmento=10, limite=500)
+    return {'prospects_novos': novos, 'parcerias_novas': canal_direto.semear_parcerias(c)}
+
+
+def politica_atual(c):
+    """Última política gravada pelo funil (sem ela: só T1, por prudência)."""
+    try:
+        c.execute("SELECT resultado FROM conteudo_execucoes WHERE etapa = 'politica_ondas'")
+        r = c.fetchone()
+        if r and r['resultado']:
+            return json.loads(r['resultado'])['politica']
+    except Exception:
+        c.connection.rollback()
+    return {'T1': True, 'T2': False, 'T3': False, 'T2_limite_semana': None, 'motivos': ['sem medida ainda']}
 
 
 def _sem_ondas(c):
@@ -653,6 +756,22 @@ def alertas(m, c):
 def resumo_semanal(m, c):
     hoje = _dt.date.today()
     linhas = []
+    # funil da semana primeiro (prompt v2): é o que importa
+    try:
+        med7 = funil.medir(c, 7)
+        med90 = funil.medir(c, 90)
+        t = med7['total']
+        g, motivo, insuf = funil.gargalo(med90)
+        linhas.append(f"<p><b>Funil da semana:</b> {t['qualificados']} visitantes qualificados → {t['cadastros']} cadastros → "
+                      f"{t['aha']} com o 1º lead → {t['ativados']} ativados (lead contatado) → {t['pagantes']} pagantes.</p>"
+                      f"<p><b>Gargalo atual (90 dias):</b> {escape(g)}: {escape(motivo)}"
+                      f"{' (amostra insuficiente)' if insuf else ''}.</p>")
+        c.execute("SELECT COUNT(*) AS n FROM contatos_humanos WHERE status = 'pendente'")
+        fila = c.fetchone()['n']
+        if fila:
+            linhas.append(f'<p><b>Contatar agora:</b> {fila} pessoa(s) na fila com mensagem pronta.</p>')
+    except Exception:
+        c.connection.rollback()
 
     def um(sql, params=()):
         try:
@@ -703,6 +822,16 @@ def resumo_semanal(m, c):
     except Exception:
         c.connection.rollback()
     acoes = []
+    try:
+        c.execute("SELECT COUNT(*) AS n FROM contatos_humanos WHERE status = 'pendente'")
+        if c.fetchone()['n']:
+            acoes.append('Contatar as pessoas da fila "contatar agora" (mensagem pronta no painel).')
+        c.execute("SELECT COUNT(*) AS n FROM prospects WHERE status IN ('novo', 'enviado') AND passo < 4 "
+                  "AND (proximo_em IS NULL OR proximo_em <= now())")
+        if c.fetchone()['n']:
+            acoes.append('Enviar os toques do canal direto devidos hoje (WhatsApp, e-mail ou LinkedIn).')
+    except Exception:
+        c.connection.rollback()
     if revisao:
         acoes.append(f'Revisar {revisao} página(s) na fila de revisão (lei explicada e números sem fonte).')
     if alvos_novos:
@@ -719,7 +848,7 @@ def resumo_semanal(m, c):
     except Exception:
         c.connection.rollback()
     acoes.append('Conferir os leads da semana no painel e responder os que pediram contato.')
-    linhas.append('<p><b>5 próximas ações</b></p><ol>' + ''.join(f'<li>{escape(a)}</li>' for a in acoes[:5]) + '</ol>')
+    linhas.append('<p><b>3 próximas ações</b></p><ol>' + ''.join(f'<li>{escape(a)}</li>' for a in acoes[:3]) + '</ol>')
     linhas.append('<p><a href="https://www.turbovenda.com.br/admin/crescimento">Abrir o painel</a></p>')
     html = ''.join(linhas)
     _enviar_dono(m, c, f'resumo:{hoje.isocalendar()[0]}-{hoje.isocalendar()[1]}',

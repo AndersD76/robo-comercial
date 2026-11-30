@@ -224,6 +224,29 @@ def dados_painel(c, filtro=None):
                                               FROM mapa_buscas WHERE pagina IS NULL ORDER BY prioridade DESC,
                                               impressoes_28d DESC NULLS LAST LIMIT 30"""))
     secao('lotes', lambda: todos('SELECT * FROM conteudo_lotes ORDER BY criado_em DESC LIMIT 15'))
+
+    # ---- funil de assinaturas (prompt v2) ----
+    def funil_ultimo():
+        c.execute("""SELECT janela, canal, numeros, gargalo, motivo, insuficiente, data FROM funil_diagnostico
+                     WHERE data = (SELECT MAX(data) FROM funil_diagnostico) ORDER BY janela, canal = 'total' DESC, canal""")
+        saida = {}
+        for r in c.fetchall():
+            n = r['numeros'] if isinstance(r['numeros'], dict) else json.loads(r['numeros'])
+            saida.setdefault(r['janela'], []).append(dict(n, canal=r['canal'], gargalo=r['gargalo'], motivo=r['motivo'],
+                                                          insuficiente=r['insuficiente'], data=r['data']))
+        return saida
+    secao('funil', funil_ultimo)
+    secao('funil_meta', lambda: todos('SELECT * FROM funil_meta ORDER BY data DESC LIMIT 1'))
+    secao('funil_politica', lambda: todos("SELECT resultado FROM conteudo_execucoes WHERE etapa = 'politica_ondas'"))
+    secao('funil_mudancas', lambda: todos('SELECT em, area, mudanca, hipotese, metrica FROM funil_mudancas ORDER BY em DESC LIMIT 30'))
+    secao('contatar', lambda: todos("""SELECT id, tipo, email, empresa, motivo, prioridade, assunto, mensagem, status, criado_em
+                                       FROM contatos_humanos WHERE status = 'pendente'
+                                       ORDER BY prioridade DESC, criado_em LIMIT 60"""))
+    secao('prospects', lambda: todos("""SELECT * FROM prospects WHERE status IN ('novo', 'enviado') AND passo < 4
+                                        AND (proximo_em IS NULL OR proximo_em <= now())
+                                        ORDER BY encaixe DESC, id LIMIT 40"""))
+    secao('prospects_resumo', lambda: todos("""SELECT status, COUNT(*) AS n FROM prospects GROUP BY 1 ORDER BY 2 DESC"""))
+    secao('parcerias', lambda: todos('SELECT * FROM parcerias ORDER BY status = \'novo\' DESC, tipo, nome'))
     secao('custo_mes', lambda: todos("""SELECT COALESCE(SUM(custo_usd), 0) AS usd, COALESCE(SUM(concluidos), 0) AS paginas
                                         FROM conteudo_lotes WHERE criado_em >= date_trunc('month', now())"""))
     return d
@@ -249,10 +272,60 @@ def registrar(m, consultar):
     @app.route('/admin/crescimento')
     @m.admin_required
     def admin_crescimento():
+        import canal_direto
+        import funil
         filtro = {k: request.args.get(k) for k in ('tipo', 'cluster', 'isca') if request.args.get(k)}
         dados = consultar(lambda c: dados_painel(c, filtro), {}) or {}
+        segs = {s['slug']: s['label'] for s in m.CNAE_B2B}
+        for p in dados.get('prospects') or []:
+            cidade = m.nome_municipio(p['municipio'], p['uf']) if p.get('municipio') else p.get('uf')
+            msgs = canal_direto.mensagens(p, segs.get(p['segmento']), cidade, m.app.secret_key)
+            i = min(int(p.get('passo') or 0), 3)
+            p['msg_whatsapp'] = msgs['whatsapp'][i]
+            p['msg_email'] = msgs['email'][i]
+            p['msg_linkedin'] = msgs['linkedin'][i]
+            p['cidade'] = cidade
+        pol = {}
+        if dados.get('funil_politica'):
+            try:
+                pol = json.loads(dados['funil_politica'][0]['resultado'])
+            except Exception:
+                pol = {}
         return m.render_template('admin_crescimento.html', d=dados, filtro=filtro, tipos=cfg.TIPOS_PAGINA,
-                                 clusters=cfg.CLUSTERS, iscas=iscas.ISCAS)
+                                 clusters=cfg.CLUSTERS, iscas=iscas.ISCAS, refs=funil.REFERENCIAS,
+                                 ativacao=funil.ATIVACAO, politica=pol, base_legal=canal_direto.BASE_LEGAL,
+                                 amostra_min=funil.AMOSTRA_MIN)
+
+    @app.route('/admin/crescimento/prospect', methods=['POST'])
+    @m.admin_required
+    def admin_crescimento_prospect():
+        import canal_direto
+        status = request.form.get('status', '')
+        pid = int(request.form.get('id') or 0)
+        if status == 'optout':
+            return acao(lambda c: canal_direto.registrar_saida(c, pid))
+        if status not in ('enviado', 'respondeu', 'demo', 'teste', 'pagante', 'descartado'):
+            return redirect('/admin/crescimento#canal')
+        return acao(lambda c: canal_direto.avancar(c, pid, status))
+
+    @app.route('/admin/crescimento/contato', methods=['POST'])
+    @m.admin_required
+    def admin_crescimento_contato():
+        status = request.form.get('status', '')
+        if status not in ('enviado', 'respondeu', 'descartado', 'pendente'):
+            return redirect('/admin/crescimento#contatar')
+        return acao(lambda c: c.execute("""UPDATE contatos_humanos SET status = %s,
+                                           contatado_em = CASE WHEN %s = 'enviado' THEN now() ELSE contatado_em END
+                                           WHERE id = %s""", (status, status, int(request.form.get('id') or 0))))
+
+    @app.route('/admin/crescimento/parceria', methods=['POST'])
+    @m.admin_required
+    def admin_crescimento_parceria():
+        status = request.form.get('status', '')
+        if status not in ('novo', 'contatado', 'respondeu', 'fechado', 'descartado'):
+            return redirect('/admin/crescimento#parcerias')
+        return acao(lambda c: c.execute('UPDATE parcerias SET status = %s, atualizado_em = now() WHERE id = %s',
+                                        (status, int(request.form.get('id') or 0))))
 
     def acao(fn):
         def gravar(c):

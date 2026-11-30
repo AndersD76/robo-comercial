@@ -10692,6 +10692,9 @@ def api_trafego_evento():
     """Eventos que só o navegador vê (ex.: paywall_viewed); lista fechada."""
     d = request.get_json(silent=True, force=True) or {}
     nome = str(d.get('nome') or '')
+    ua = (request.headers.get('User-Agent') or '').lower()
+    if not ua or _nome_do_robo(ua) or any(b in ua for b in _BOT_UA):
+        return ('', 204)   # robô e crawler ficam fora de qualquer taxa do funil
     if nome in EVENTOS_DO_NAVEGADOR:
         _evento(nome, session.get('user_id'), origem=str(d.get('origem') or '')[:40],
                 plano=str(d.get('plano') or '')[:20])
@@ -11190,6 +11193,20 @@ def descadastrar(token):
     """Descadastro em 1 clique (LGPD) dos e-mails de teste e de PIX não pago.
     Avisos sobre um plano pago (vencimento) são transacionais e continuam.
     Token l<id>.<hmac>: lead de isca (sai de toda a sequência daquele e-mail)."""
+    import canal_direto as _canal_direto
+    pid = _canal_direto.prospect_do_token(token, app.secret_key)
+    if pid:   # prospect do canal direto: sai de todos os canais e das próximas listas
+        conn = _conn()
+        try:
+            _canal_direto.registrar_saida(conn.cursor(), pid)
+            conn.commit()
+        finally:
+            conn.close()
+        return ('<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="robots" content="noindex">'
+                '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Descadastro — TurboVenda</title>'
+                '</head><body style="font-family:Arial,sans-serif;max-width:560px;margin:60px auto;padding:0 20px">'
+                '<h1 style="font-size:22px">Pronto, você não vai mais receber mensagens nossas.</h1>'
+                '<p>Seu contato saiu da nossa lista em todos os canais (e-mail, WhatsApp e LinkedIn).</p></body></html>')
     lead_id = _sequencias.lead_do_token(token, app.secret_key)
     if lead_id:
         conn = _conn()

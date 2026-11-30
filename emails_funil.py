@@ -25,18 +25,26 @@ DIAS_REATIVACAO = 7
 # Nunca dois e-mails do funil para a mesma pessoa no mesmo dia
 INTERVALO_MIN = timedelta(hours=20)
 # Do mais urgente para o menos: mandar um torna os de baixo obsoletos
-ETAPAS = ('acabou', '2dias', 'cota', 'leads')
+ETAPAS = ('acabou', '2dias', 'cota', 'contato', 'leads', 'semleads')
 COLUNA = {
     'acabou': 'trial_email_expired_sent',
     '2dias': 'trial_email_3d_sent',
     'cota': 'trial_email_cota_sent',
+    # ativação (funil.py): o valor comprado é o contato feito, não o lead listado
+    'contato': 'trial_email_contato_sent',
     'leads': 'trial_email_leads_sent',
+    'semleads': 'trial_email_semleads_sent',
 }
+LEADS_PARA_CONTATO = 5
+DIAS_ATE_CONTATO = 2
+HORAS_SEM_LEADS = 24
 MIGRACOES = [
     'ALTER TABLE users ADD COLUMN IF NOT EXISTS trial_email_3d_sent BOOLEAN DEFAULT FALSE',
     'ALTER TABLE users ADD COLUMN IF NOT EXISTS trial_email_expired_sent BOOLEAN DEFAULT FALSE',
     'ALTER TABLE users ADD COLUMN IF NOT EXISTS trial_email_cota_sent BOOLEAN DEFAULT FALSE',
     'ALTER TABLE users ADD COLUMN IF NOT EXISTS trial_email_leads_sent BOOLEAN DEFAULT FALSE',
+    'ALTER TABLE users ADD COLUMN IF NOT EXISTS trial_email_contato_sent BOOLEAN DEFAULT FALSE',
+    'ALTER TABLE users ADD COLUMN IF NOT EXISTS trial_email_semleads_sent BOOLEAN DEFAULT FALSE',
     'ALTER TABLE users ADD COLUMN IF NOT EXISTS funil_ultimo_email_em TIMESTAMP',
     'ALTER TABLE users ADD COLUMN IF NOT EXISTS reativacao_enviada_em TIMESTAMP',
     # pagantes: guarda para qual vencimento o aviso já saiu (um por ciclo)
@@ -63,7 +71,7 @@ _BRASILIA = timedelta(hours=-3)
 def resumo_leads(cur, schema):
     """Leads com contato, com CNPJ e com decisor. Mesmo critério da cota do
     teste: só conta lead com telefone, e-mail ou WhatsApp."""
-    vazio = {'validos': 0, 'cnpj': 0, 'decisor': 0}
+    vazio = {'validos': 0, 'cnpj': 0, 'decisor': 0, 'contatados': 0}
     if not _SCHEMA_OK.match(schema or ''):
         return vazio
     cur.execute('SELECT to_regclass(%s) AS t', (f'{schema}.empresas',))
@@ -76,13 +84,15 @@ def resumo_leads(cur, schema):
                if tem_contatos else '0')
     cur.execute(f"""SELECT COUNT(*) AS validos,
                            COUNT(*) FILTER (WHERE COALESCE(e.cnpj, '') <> '') AS cnpj,
+                           COUNT(*) FILTER (WHERE COALESCE(e.status, 'novo') NOT IN ('novo', 'bounce', 'spam'))
+                               AS contatados,
                            {decisor} AS decisor
                     FROM {schema}.empresas e
                     WHERE COALESCE(e.telefone, '') <> '' OR COALESCE(e.email, '') <> ''
                        OR COALESCE(e.whatsapp, '') <> ''""")
     r = cur.fetchone()
     return {'validos': r['validos'] or 0, 'cnpj': r['cnpj'] or 0,
-            'decisor': r['decisor'] or 0}
+            'decisor': r['decisor'] or 0, 'contatados': r['contatados'] or 0}
 
 
 def _data_br(ts):
@@ -150,6 +160,28 @@ def email_cota(empresa, r, expira, app_url, preco):
         'por mês, ele volta a buscar na hora, até 500 leads.',
     ], 'Continuar com o Starter', f'{app_url}/assinar',
         'Pagamento por PIX ou cartão. Com PIX, libera na hora.')
+    return assunto, html
+
+
+def email_contato(empresa, r, expira, app_url, preco):
+    assunto = f'Seus {r["validos"]} leads ainda não receberam nenhuma mensagem'
+    html = _layout(empresa, [
+        f'O robô encontrou {_numeros(r)}, mas nenhum foi contatado ainda. Lead sem mensagem não vira venda.',
+        'No painel, abra um lead e clique em <strong>WhatsApp</strong> ou <strong>E-mail</strong>: a mensagem já '
+        'vem escrita para a empresa dele, é só revisar e enviar. Comece pelos que têm o nome do sócio.',
+    ], 'Mandar a primeira mensagem', f'{app_url}/dashboard',
+        f'Seu teste grátis vai até {_data_br(expira)}. Quer ajuda para escrever a abordagem? Responda este e-mail.')
+    return assunto, html
+
+
+def email_semleads(empresa, r, expira, app_url, preco):
+    assunto = 'Seu robô ainda não encontrou leads: posso ajudar?'
+    html = _layout(empresa, [
+        'Faz um dia que você criou a conta e o robô ainda não trouxe nenhuma empresa com telefone ou e-mail.',
+        'Quase sempre é a configuração: o que você vende e para quem. Responda este e-mail contando em uma frase '
+        'o que vende e o tipo de empresa que compra de você, que eu ajusto os termos de busca com você.',
+    ], 'Revisar a configuração', f'{app_url}/configurar',
+        f'Seu teste grátis vai até {_data_br(expira)}.')
     return assunto, html
 
 
@@ -266,7 +298,8 @@ def email_depoimento(empresa, r, app_url):
 
 
 MODELOS = {'leads': email_leads, 'cota': email_cota, '2dias': email_2dias,
-           'acabou': email_acabou, 'reativacao': email_reativacao}
+           'acabou': email_acabou, 'reativacao': email_reativacao,
+           'contato': email_contato, 'semleads': email_semleads}
 
 
 # ---------------------------------------------------------------------------
@@ -306,8 +339,16 @@ def _etapa_devida(u, r, agora):
         return '2dias'
     if r['validos'] >= COTA_TESTE and not u[COLUNA['cota']]:
         return 'cota'
+    ultimo = u.get('funil_ultimo_email_em')
+    if (r['validos'] >= LEADS_PARA_CONTATO and not r.get('contatados') and u[COLUNA['leads']]
+            and not u.get(COLUNA['contato']) and ultimo and agora - ultimo >= timedelta(days=DIAS_ATE_CONTATO)):
+        return 'contato'
     if r['validos'] >= LEADS_PRIMEIRO_AVISO and not u[COLUNA['leads']]:
         return 'leads'
+    criado = u.get('criado_em')
+    if (not r['validos'] and criado and agora - criado >= timedelta(hours=HORAS_SEM_LEADS)
+            and not u.get(COLUNA['semleads'])):
+        return 'semleads'
     return None
 
 
@@ -324,7 +365,7 @@ def rodar(conn, enviar, app_url, preco, agora=None, descadastro=None):
     conn.commit()
     cur.execute('SELECT NOW()::timestamp AS agora')
     agora = agora or cur.fetchone()['agora']
-    cur.execute(f"""SELECT id, email, empresa_nome, schema_name, plano_expira,
+    cur.execute(f"""SELECT id, email, empresa_nome, schema_name, plano_expira, criado_em,
                            funil_ultimo_email_em, {', '.join(COLUNA.values())}
                     FROM users
                     WHERE plano = 'trial' AND ativo = TRUE AND plano_expira IS NOT NULL

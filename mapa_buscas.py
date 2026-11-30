@@ -87,6 +87,57 @@ def classificar(consulta):
             'isca': cfg.CLUSTERS.get(cluster, {}).get('isca', 'diagnostico-prospeccao')}
 
 
+_T1 = re.compile(r'\b(alternativa|concorrente|vs|versus|preco|precos|quanto custa|planos|melhor|software|sistema|'
+                 r'app|aplicativo|plataforma|ferramenta|programa|robo|automacao|automatizar|gerar leads|'
+                 r'lista de empresas|base de dados de empresas|mailing|prospeccao automatica)\b')
+_T2 = re.compile(r'\b(como|modelo|template|planilha|checklist|exemplo|script|calculadora|calcular|passo a passo|'
+                 r'dicas|tecnicas|estrategias|lgpd|lei|norma|cadencia|follow ?up|mensagem|abordagem|roteiro)\b')
+
+
+def estagio(consulta, tipo_pagina=None):
+    """T1 fundo (decisão: alternativa, vs, preço, software/sistema para X, a
+    tarefa que o app resolve), T2 meio (como fazer, modelo, calculadora,
+    norma), T3 topo (conceito, glossário, informacional geral)."""
+    q = cm.sem_acento((consulta or '').lower())
+    if tipo_pagina == 'comparativo' or _T1.search(q):
+        return 'T1'
+    if tipo_pagina in ('modelo', 'ferramenta', 'norma') or _T2.search(q):
+        return 'T2'
+    return 'T3'
+
+
+def prioridade_v2(consulta, intencao, estagio_, impressoes=None, posicao=None):
+    """intenção comercial × encaixe com o ICP × chance de ranquear (0–100)."""
+    q = cm.sem_acento((consulta or '').lower())
+    comercial = {'T1': 1.0, 'T2': 0.6, 'T3': 0.25}[estagio_]
+    if intencao == 'navegacional':
+        comercial *= 0.5
+    encaixe = 1.0 if re.search(_ICP, q) or re.search(MARCAS, q) else 0.4
+    if posicao and posicao <= 10:
+        chance = 1.0
+    elif posicao and posicao <= 30:
+        chance = 0.7
+    elif impressoes:
+        chance = 0.5
+    else:
+        chance = 0.4
+    return max(1, min(100, round(100 * comercial * encaixe * chance)))
+
+
+def atualizar_estagios(cur):
+    """Grava estágio e prioridade v2 em todo o mapa (idempotente)."""
+    cur.execute('ALTER TABLE mapa_buscas ADD COLUMN IF NOT EXISTS estagio TEXT')
+    cur.execute('SELECT consulta, intencao, tipo_pagina, impressoes_28d, posicao_28d FROM mapa_buscas')
+    n = 0
+    for r in [dict(x) for x in cur.fetchall()]:
+        e = estagio(r['consulta'], r['tipo_pagina'])
+        p = prioridade_v2(r['consulta'], r['intencao'], e, r['impressoes_28d'], r['posicao_28d'])
+        cur.execute('UPDATE mapa_buscas SET estagio = %s, prioridade = %s WHERE consulta = %s', (e, p, r['consulta']))
+        n += 1
+    cur.connection.commit()
+    return n
+
+
 def prioridade(consulta, intencao, impressoes=None):
     q = cm.sem_acento(consulta.lower())
     p = 35

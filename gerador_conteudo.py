@@ -175,14 +175,23 @@ def quanto_gerar(cur):
     return min(sobra_dia, sobra_mes)
 
 
-def enviar_lote(conn, client, contexto_de, limite=None):
-    """Monta e envia um lote com os próximos alvos pendentes. Devolve (id, n)."""
+def enviar_lote(conn, client, contexto_de, limite=None, tipos=None):
+    """Monta e envia um lote com os próximos alvos pendentes. Devolve (id, n).
+    tipos: só os liberados pelo funil (funil.politica_ondas), do estágio de
+    maior retorno para o menor (T1, depois T2, depois T3)."""
     cur = conn.cursor()
     n = quanto_gerar(cur) if limite is None else limite
-    if n <= 0:
+    if n <= 0 or tipos == set():
         return None, 0
-    cur.execute("""SELECT url, tipo, cluster, consulta, isca, extra FROM conteudo_paginas WHERE status = 'pendente'
-                   ORDER BY COALESCE((extra->>'prioridade')::int, 50) DESC, criado_em LIMIT %s""", (n,))
+    ordem = "CASE tipo WHEN 'comparativo' THEN 1 WHEN 'setor' THEN 1 WHEN 'preco' THEN 1 WHEN 'glossario' THEN 3 " \
+            "WHEN 'programatica' THEN 3 ELSE 2 END"
+    filtro, params = '', []
+    if tipos is not None:
+        filtro, params = ' AND tipo = ANY(%s)', [sorted(tipos)]
+    cur.execute(f"""SELECT url, tipo, cluster, consulta, isca, extra FROM conteudo_paginas
+                    WHERE status = 'pendente'{filtro}
+                    ORDER BY {ordem}, COALESCE((extra->>'prioridade')::int, 50) DESC, criado_em LIMIT %s""",
+                params + [n])
     alvos = [dict(r) for r in cur.fetchall()]
     if not alvos:
         return None, 0

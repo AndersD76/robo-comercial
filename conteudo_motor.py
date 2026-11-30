@@ -429,14 +429,17 @@ def tipos_pausados(cur):
     return {r['tipo'] for r in cur.fetchall()}
 
 
-def publicar_onda(cur, limite_total=400, limite_por_tipo=None, agora=None):
+def publicar_onda(cur, limite_total=400, limite_por_tipo=None, agora=None, tipos=None, teto_tipo=None):
     """Publica as aprovadas em fila, por tipo, respeitando pausas. Devolve
-    {tipo: n} e grava a onda (uma por tipo) e a anotação na linha do tempo."""
+    {tipo: n} e grava a onda (uma por tipo) e a anotação na linha do tempo.
+    tipos: só estes (política do funil, funil.politica_ondas); teto_tipo:
+    {tipo: máximo} (ex.: T2 em lotes de 50 por semana)."""
     agora = agora or _dt.datetime.now(_dt.timezone.utc)
     pausados = tipos_pausados(cur)
     cur.execute("""SELECT tipo, COUNT(*) AS n FROM conteudo_paginas WHERE status = 'aprovada'
                    GROUP BY tipo ORDER BY tipo""")
-    filas = {r['tipo']: r['n'] for r in cur.fetchall() if r['tipo'] not in pausados}
+    filas = {r['tipo']: min(r['n'], (teto_tipo or {}).get(r['tipo'], r['n'])) for r in cur.fetchall()
+             if r['tipo'] not in pausados and (tipos is None or r['tipo'] in tipos)}
     if not filas:
         return {}
     publicado = {}

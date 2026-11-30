@@ -3180,6 +3180,15 @@ function mostrarFaixa(d){
     }
   }
   if(!msg){f.style.display='none';return;}
+  // Momento de valor do teste (cota cheia ou teste acabado): a oferta abre
+  // sozinha uma vez por dia. Antes só a faixa: 18 cotas cheias em 90 dias e
+  // 1 abertura do pagamento (funil.py, prompt v2).
+  if((origem==='faixa_cota'||origem==='faixa_teste_acabou')&&!new URLSearchParams(location.search).get('upgrade')){
+    try{
+      const hoje=new Date().toISOString().slice(0,10),k='tv_oferta_'+origem;
+      if(localStorage.getItem(k)!==hoje){localStorage.setItem(k,hoje);setTimeout(function(){abrirPlano(plano,origem+'_auto')},1200);}
+    }catch(e){}
+  }
   f.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;background:linear-gradient(135deg,rgba(99,102,241,.16),rgba(139,92,246,.1));border:1px solid rgba(99,102,241,.35);border-radius:12px;padding:14px 18px;margin:0 0 16px">
     <span style="color:#e2e8f0;font-size:14px;line-height:1.5;flex:1;min-width:220px">${msg}</span>
     <button onclick="abrirPlano('${plano}','${origem}')" style="background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff;border:none;border-radius:8px;padding:10px 18px;font-weight:700;cursor:pointer;white-space:nowrap">${btn}</button></div>`;

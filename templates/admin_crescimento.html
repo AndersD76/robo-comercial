@@ -46,9 +46,79 @@
     <button type="submit">Filtrar</button>
   </form>
   {% if d._erros %}<p class="erro">Seções sem dados ainda: {{ d._erros|join(', ') }}</p>{% endif %}
-  <nav class="abas"><a href="#conteudo">Conteúdo</a><a href="#seo">SEO</a><a href="#geo">IA</a><a href="#conversao">Conversão</a>
-    <a href="#top">Top 20</a><a href="#revisao">Revisão</a><a href="#leads">Leads</a><a href="#links">Links</a>
+  <nav class="abas"><a href="#funil">Funil</a><a href="#contatar">Contatar agora</a><a href="#canal">Canal direto</a>
+    <a href="#conteudo">Conteúdo</a><a href="#seo">SEO</a><a href="#geo">IA</a><a href="#conversao">Conversão</a>
+    <a href="#top">Top 20</a><a href="#revisao">Revisão</a><a href="#leads">Leads</a><a href="#links">Links</a><a href="#parcerias">Parcerias</a>
     <a href="#distribuicao">Distribuição</a><a href="#mapa">Mapa</a><a href="#tempo">Linha do tempo</a><a href="#custo">Custos</a></nav>
+
+{% macro tx(t, ref=None) -%}
+  {%- if t and t.n -%}{{ '%.1f'|format(t.p * 100) }}% <small>({{ t.k }}/{{ t.n }}; {{ '%.1f'|format(t.min * 100) }}–{{ '%.1f'|format(t.max * 100) }}%)</small>
+  {%- if t.insuficiente %} <small class="erro">amostra insuficiente</small>{% endif -%}
+  {%- if ref %} <small>· ref. {{ '%.0f'|format(ref[0] * 100) }}–{{ '%.0f'|format(ref[1] * 100) }}%</small>{% endif -%}
+  {%- else -%}—{%- endif -%}
+{%- endmacro %}
+  <h2 id="funil">Funil de assinaturas</h2>
+  {% set f30 = (d.funil or {}).get(30, []) %}
+  {% set tot = f30[0] if f30 else none %}
+  {% if tot %}
+  <div class="card" style="border-color:rgba(251,191,36,.5);margin-bottom:12px"><b style="font-size:1.1rem;color:#fcd34d">Gargalo atual: {{ tot.gargalo }}</b>
+    <span>{{ tot.motivo }}{% if tot.insuficiente %} · <span class="erro">amostra abaixo de {{ amostra_min }}: não serve para escalar nem parar nada</span>{% endif %} · medido em {{ tot.data }}</span></div>
+  <div class="cards">
+    <div class="card"><b>{{ tot.qualificados }}</b><span>visitantes qualificados (30 dias){% if tot.qualificados_estimados %} · estimativa: entrada humana de busca/IA/referência em página do ICP, antes da medição de engajamento{% endif %}</span></div>
+    <div class="card"><b>{{ tot.cadastros }}</b><span>cadastros (testes)</span></div>
+    <div class="card"><b>{{ tot.aha }}</b><span>com o 1º lead (aha)</span></div>
+    <div class="card"><b>{{ tot.ativados }}</b><span>ativados (lead contatado)</span></div>
+    <div class="card"><b>{{ tot.checkout }}</b><span>abriram o pagamento</span></div>
+    <div class="card"><b>{{ tot.pagantes }}</b><span>pagantes</span></div>
+  </div>
+  {% endif %}
+  {% for janela in [7, 30, 90] %}{% set linhas = (d.funil or {}).get(janela, []) %}{% if linhas %}
+  <h3>{{ janela }} dias, por canal</h3>
+  <div class="tab"><table><thead><tr><th>Canal</th><th class="n">Qualificados</th><th>Cadastro</th><th class="n">Testes</th><th>Aha</th><th>Ativação</th><th class="n">Pagantes</th><th>Teste → pago</th></tr></thead><tbody>
+  {% for x in linhas %}<tr><td>{{ x.canal }}</td><td class="n">{{ x.qualificados }}</td><td>{{ tx(x.taxa_cadastro, refs.cadastro) }}</td>
+    <td class="n">{{ x.cadastros }}</td><td>{{ tx(x.taxa_aha) }}</td><td>{{ tx(x.taxa_ativacao) }}</td><td class="n">{{ x.pagantes }}</td>
+    <td>{{ tx(x.taxa_pago, refs.pago_sem_cartao) }}</td></tr>{% endfor %}
+  </tbody></table></div>{% endif %}{% endfor %}
+  {% if d.funil_meta %}{% set mt = d.funil_meta[0] %}
+  <p class="sub">Meta: <b>{{ mt.meta_mensal }}</b> assinaturas/mês ({{ 'defina em FUNIL_META_MENSAL' if mt.meta_mensal == 10 else 'configurada' }}).
+    Com {{ '%.1f'|format(mt.taxa_cadastro * 100) }}% de cadastro e {{ '%.1f'|format(mt.taxa_pago * 100) }}% de teste → pago{% if mt.estimativa %} (ponto médio da referência: sem amostra própria){% endif %},
+    são <b>{{ mt.necessarios_mes }}</b> visitantes qualificados por mês; faltam <b>{{ mt.faltam_mes }}</b>.</p>{% endif %}
+  <p class="sub"><b>Ativação</b> — atual: {{ ativacao.atual }}. Proposta: {{ ativacao.proposta }} ({{ ativacao.status }}). {{ ativacao.por_que }}</p>
+  {% if politica %}<p class="sub"><b>Ondas de conteúdo</b>: T1 {{ 'liberado' if politica.politica.T1 else 'parado' }} · T2 {{ 'liberado' if politica.politica.T2 else 'aguardando' }}{% if politica.politica.T2_limite_semana %} ({{ politica.politica.T2_limite_semana }}/semana){% endif %} · T3 {{ 'liberado' if politica.politica.T3 else 'aguardando' }}.
+    {{ politica.politica.motivos|join(' · ') }}{% for r in politica.regras %}<br><b class="erro">{{ r[1] }}</b>{% endfor %}</p>{% endif %}
+  <h3>Mudanças de conversão (ler antes/depois com amostra suficiente)</h3>
+  {{ tabela(d.funil_mudancas, [('em','Quando'),('area','Área'),('mudanca','Mudança'),('hipotese','Hipótese'),('metrica','Métrica')]) }}
+
+  <h2 id="contatar">Contatar agora (você envia; contato em até 5 min úteis converte mais)</h2>
+  {% if d.contatar %}<div class="tab"><table><thead><tr><th>Quem</th><th>Motivo</th><th class="n">Prior.</th><th>Mensagem pronta</th><th></th></tr></thead><tbody>
+  {% for r in d.contatar %}<tr><td>{{ r.empresa or '' }}<br><small>{{ r.email }}</small></td><td><small>{{ r.motivo }}</small></td><td class="n">{{ r.prioridade }}</td>
+    <td><details><summary>{{ r.assunto }}</summary><pre>{{ r.mensagem }}</pre></details></td>
+    <td><form class="inline" method="post" action="/admin/crescimento/contato"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="id" value="{{ r.id }}">
+      <button class="ok" name="status" value="enviado">Enviei</button> <button name="status" value="respondeu">Respondeu</button> <button class="nao" name="status" value="descartado">Descartar</button></form></td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<p class="vazio">Ninguém na fila agora.</p>{% endif %}
+
+  <h2 id="canal">Canal direto: prospects de hoje</h2>
+  <p class="sub">{{ base_legal }}</p>
+  {% if d.prospects_resumo %}<p class="sub">{% for r in d.prospects_resumo %}{{ r.status }}: <b>{{ r.n }}</b>{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+  {% if d.prospects %}<div class="tab"><table><thead><tr><th>Empresa</th><th class="n">Encaixe</th><th>Toque</th><th>WhatsApp</th><th>E-mail</th><th>LinkedIn</th><th></th></tr></thead><tbody>
+  {% for p in d.prospects %}<tr><td>{{ p.empresa }}<br><small>{{ p.cidade }}/{{ p.uf }} · {{ p.segmento }} · {{ p.email }}{% if p.telefone %} · {{ p.telefone }}{% endif %}{% if p.socio_nome %} · sócio: {{ p.socio_nome }}{% endif %}</small></td>
+    <td class="n">{{ p.encaixe }}</td><td>{{ (p.passo or 0) + 1 }}º (D+{{ [0,2,5,10][p.passo or 0] }})</td>
+    <td><details><summary>ver</summary><pre>{{ p.msg_whatsapp }}</pre></details></td>
+    <td><details><summary>ver</summary><pre>{{ p.msg_email[0] }}
+
+{{ p.msg_email[1] }}</pre></details></td>
+    <td><details><summary>ver</summary><pre>{{ p.msg_linkedin }}</pre></details></td>
+    <td><form class="inline" method="post" action="/admin/crescimento/prospect"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="id" value="{{ p.id }}">
+      <select name="status" onchange="this.form.submit()"><option value="">marcar…</option>{% for s in ['enviado','respondeu','demo','teste','pagante','descartado','optout'] %}<option value="{{ s }}">{{ s }}</option>{% endfor %}</select></form></td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<p class="vazio">Nenhum toque devido hoje.</p>{% endif %}
+
+  <h2 id="parcerias">Parcerias e indicação</h2>
+  {% if d.parcerias %}<div class="tab"><table><thead><tr><th>Parceiro</th><th>Tipo</th><th>Proposta</th><th>Mensagem</th><th>Status</th></tr></thead><tbody>
+  {% for r in d.parcerias %}<tr><td><a href="{{ r.url }}" rel="noopener" target="_blank">{{ r.nome }}</a></td><td>{{ r.tipo }}</td><td><small>{{ r.proposta }}</small></td>
+    <td><details><summary>ver</summary><pre>{{ r.mensagem }}</pre></details></td>
+    <td><form class="inline" method="post" action="/admin/crescimento/parceria"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="id" value="{{ r.id }}">
+      <select name="status" onchange="this.form.submit()">{% for s in ['novo','contatado','respondeu','fechado','descartado'] %}<option {% if r.status == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></form></td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<p class="vazio">Nada ainda.</p>{% endif %}
 
   <h2 id="conteudo">Conteúdo: publicado × na fila</h2>
   {{ tabela(d.status, [('tipo','Tipo'),('status','Status'),('#n','Páginas')]) }}

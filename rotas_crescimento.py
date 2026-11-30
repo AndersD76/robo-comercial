@@ -6,6 +6,7 @@ Registrado no fim do app.py: `rotas_crescimento.registrar(sys.modules[__name__])
 Recebe o módulo do app para usar _conn, render_template, limiter etc. sem
 importação circular.
 """
+import datetime as _dt
 import json
 import os
 import re
@@ -65,7 +66,14 @@ def registrar(m):
     # ------------------------------------------------------------------
     @app.context_processor
     def _ctx_crescimento():
-        return {'ga_medicao': m.GA_MEASUREMENT_ID}
+        import funil
+        caminho = request.path or '/'
+        return {'ga_medicao': m.GA_MEASUREMENT_ID,
+                # visitante qualificado (funil.py): página de intenção do ICP,
+                # estágio da página e visita interna (logado ou admin) fora
+                'pagina_icp': bool(funil.PAGINAS_ICP.search(caminho)),
+                'estagio_pagina': funil.estagio_do_caminho(caminho),
+                'visita_interna': bool(session.get('user_id') or session.get('admin_auth'))}
 
     def conn_ou_none():
         if not m.DATABASE_URL:
@@ -152,6 +160,13 @@ def registrar(m):
         return Response(iscas.planilha_csv(), mimetype='text/csv; charset=utf-8',
                         headers={'Content-Disposition': 'attachment; filename="planilha-de-prospeccao-turbovenda.csv"'})
 
+    def cta_com_dados(isca_id, resultado):
+        """CTA do resultado: o teste começa com os dados da isca preenchidos."""
+        from urllib.parse import urlencode
+        texto, link = iscas.cta(isca_id)
+        extra = (resultado or {}).get('cadastro') or {}
+        return (texto, link + ('&' + urlencode(extra) if extra else ''))
+
     @app.route('/ferramentas/<slug>')
     def ferramenta_isca(slug):
         isca_id = iscas.POR_SLUG.get(slug)
@@ -179,7 +194,7 @@ def registrar(m):
         robots = 'noindex, follow' if (params and not isca.get('sempre')) else 'index, follow'
         return render('isca.html', isca=isca, isca_id=isca_id, params=params, resultado=resultado, url=url,
                       titulo=isca['titulo'], descricao=isca['descricao'], canonical=canonical, robots_meta=robots,
-                      ld_json=ld, cta=iscas.cta(isca_id), segmentos=m.CNAE_B2B,
+                      ld_json=ld, cta=cta_com_dados(isca_id, resultado), segmentos=m.CNAE_B2B,
                       ufs=sorted(m.UF_NOMES.items(), key=lambda x: x[1]), outras=outras,
                       pilar=cfg.CLUSTERS.get(cluster, {}).get('pilar'), cluster_nome=cfg.CLUSTERS.get(cluster, {}).get('nome', ''),
                       ev=ev_props('isca', cluster, isca['h1'], isca_id))
@@ -210,9 +225,24 @@ def registrar(m):
                  'resultado': {'resumo': resultado.get('resumo'), 'dados': resultado.get('dados'), 'params': params},
                  'user_id': session.get('user_id')}
 
+        import ativacao
+        dados['encaixe'] = ativacao.encaixe_lead(email, dados['empresa'], isca_id, dados['resultado'])
+
         def gravar(c):
             cfg.criar_tabelas(c)
             lead_id = seq.registrar(c, dados)
+            c.execute('ALTER TABLE leads_isca ADD COLUMN IF NOT EXISTS encaixe SMALLINT')
+            c.execute('UPDATE leads_isca SET encaixe = %s WHERE id = %s', (dados['encaixe'], lead_id))
+            if dados['encaixe'] >= 70:
+                # encaixe alto com o ICP: fila "contatar agora" (você manda, o app não)
+                ativacao.criar_tabelas(c)
+                c.execute("""INSERT INTO contatos_humanos (tipo, ref, lead_id, email, empresa, motivo, prioridade,
+                                 assunto, mensagem, alertado_em)
+                             VALUES ('lead_isca', %s, %s, %s, %s, %s, 90, %s, %s, %s) ON CONFLICT (ref) DO NOTHING""",
+                          (f'lead:{lead_id}', lead_id, email, dados['empresa'] or None,
+                           f"lead de isca com encaixe {dados['encaixe']}/100 ({isca['nome']})",
+                           *ativacao._mensagem('lead_isca', (dados['nome'] or '').split(' ')[0], {'isca': isca['nome']}),
+                           _dt.datetime.now(_dt.timezone.utc) if os.environ.get('ALERTAS_EMAIL') else None))
             c.connection.commit()
             return lead_id
         lead_id = consultar(gravar)
@@ -535,6 +565,16 @@ def registrar(m):
         for k, lim in (('consulta_alvo', 120), ('cta', 60), ('origem', 40)):
             if p.get(k):
                 saida[k] = str(p[k])[:lim]
+        if p.get('estagio') in ('T1', 'T2', 'T3'):
+            saida['estagio'] = p['estagio']
+        if 'ref' in p or 'us' in p or 'lp' in p:   # visitante_qualificado: canal decidido aqui
+            import funil
+            ref = str(p.get('ref') or '')[:120]
+            saida['canal'] = funil.canal_do_toque({'ref': ref, 'us': str(p.get('us') or '')[:40],
+                                                   'um': str(p.get('um') or '')[:40]})
+            lp = str(p.get('lp') or '')
+            if lp.startswith('/') and len(lp) <= 200:
+                saida['lp'] = lp
         return saida
 
     m._props_evento_crescimento = props_evento

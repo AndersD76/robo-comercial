@@ -162,7 +162,7 @@ function urlSegura(u){u=String(u||'').trim();if(!u)return '#';if(!/^https?:\/\//
 </head>
 <body>
 {% if just_registered %}
-<script>if(typeof gtag==='function'){gtag('event','sign_up',{method:'email'});gtag('event','onboarding_started');}</script>
+<script>if(typeof gtag==='function'){gtag('event','sign_up',{method:'email'});gtag('event','trial_iniciado');gtag('event','onboarding_started');}</script>
 {% endif %}
 <a href="#main" class="skip-link">Pular para conteúdo</a>
 <header class="tv-header">

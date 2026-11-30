@@ -30,6 +30,32 @@ gtag('consent','default',{ad_storage:'denied',ad_user_data:'denied',ad_personali
     gtag('js',new Date());gtag('config',ID);
   };
   window.loadGA4();
+  // Visitante qualificado (funil.py): humano no Brasil, engajado (2+ páginas
+  // na sessão ou 30 s), entrando por página de intenção do ICP, fora de
+  // tráfego interno. Uma vez por sessão; canal pela origem da 1ª página.
+  (function(){
+    if({{ 'true' if visita_interna else 'false' }})return;
+    try{
+      var ss=window.sessionStorage;
+      if(!ss.getItem('tv_q_ini')){
+        var r='';try{var h=new URL(document.referrer).hostname;if(h&&h.indexOf('turbovenda.com.br')<0)r=h;}catch(e){}
+        var p=new URLSearchParams(location.search);
+        ss.setItem('tv_q_ini',JSON.stringify({ref:r,us:p.get('utm_source')||'',um:p.get('utm_medium')||'',
+          lp:location.pathname,icp:{{ 'true' if pagina_icp else 'false' }},est:'{{ estagio_pagina }}'}));
+      }
+      var ini=JSON.parse(ss.getItem('tv_q_ini'));
+      var paginas=(+ss.getItem('tv_q_pag')||0)+1;ss.setItem('tv_q_pag',paginas);
+      var tz='';try{tz=Intl.DateTimeFormat().resolvedOptions().timeZone||'';}catch(e){}
+      var brasil=/^America\/(Sao_Paulo|Bahia|Fortaleza|Recife|Belem|Manaus|Cuiaba|Campo_Grande|Porto_Velho|Boa_Vista|Rio_Branco|Araguaina|Maceio|Santarem|Noronha|Eirunepe)$/.test(tz)||/^pt-BR/i.test(navigator.language||'');
+      var robo=/bot|crawl|spider|headless|lighthouse|preview/i.test(navigator.userAgent)||navigator.webdriver;
+      if(!brasil||robo||!ini.icp||ss.getItem('tv_q_ok'))return;
+      var manda=function(){
+        if(ss.getItem('tv_q_ok'))return;ss.setItem('tv_q_ok','1');
+        if(window.tvEvento)tvEvento('visitante_qualificado',{ref:ini.ref,us:ini.us,um:ini.um,lp:ini.lp,estagio:ini.est});
+      };
+      setTimeout(manda,paginas>=2?0:30000);
+    }catch(e){}
+  })();
   window.tvEvento=function(nome,props){
     props=props||{};
     try{if(window._ga4Loaded)gtag('event',nome,props);}catch(e){}

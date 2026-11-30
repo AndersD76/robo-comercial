@@ -154,7 +154,8 @@ def alerta_dono(lead_id, dados):
               ('Isca', isca), ('Resultado', (dados.get('resultado') or {}).get('resumo', '—')),
               ('Página', dados.get('pagina') or '—'), ('Busca', dados.get('consulta') or '—'),
               ('Origem', json.dumps(dados.get('utm') or {}, ensure_ascii=False)),
-              ('Aceitou marketing', 'sim' if dados.get('opt_in') else 'não')]
+              ('Aceitou marketing', 'sim' if dados.get('opt_in') else 'não'),
+              ('Encaixe com o ICP', f"{dados.get('encaixe', '—')}/100" + (' (contatar agora)' if (dados.get('encaixe') or 0) >= 70 else ''))]
     corpo = ''.join(f'<p><b>{escape(k)}:</b> {escape(str(v))}</p>' for k, v in linhas)
     corpo += '<p><a href="https://www.turbovenda.com.br/admin/crescimento#leads">Ver no painel</a></p>'
     return f'Novo lead #{lead_id}: {isca}', _layout('Novo lead de isca', corpo, None)

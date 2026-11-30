@@ -69,7 +69,9 @@ def test_sementes_lote_portao_onda_e_custo(monkeypatch):
         lotes = _Lotes(_saida_boa)
         cliente = SimpleNamespace(messages=SimpleNamespace(batches=lotes))
         ctx = jobs._contexto_fn(A, c)
-        lote_id, n = gen.enviar_lote(conn, cliente, ctx, limite=3)
+        assert gen.enviar_lote(conn, cliente, ctx, limite=3, tipos=set()) == (None, 0)   # funil não liberou nada
+        # sem filtro o T1 (comparativo/setor/preço) vem antes; aqui só o glossário liberado
+        lote_id, n = gen.enviar_lote(conn, cliente, ctx, limite=3, tipos={'glossario'})
         assert lote_id == 'lote_1' and n == 3
         p0 = lotes.pedidos['lote_1'][0]['params']
         assert p0['model'] == 'claude-opus-5-5' and p0['output_config']['format']['type'] == 'json_schema'

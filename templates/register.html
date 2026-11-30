@@ -151,6 +151,12 @@
       <i class="fa fa-bolt"></i> Começar grátis com 50 leads
     </button>
   </form>
+  <script>
+  // Veio de uma isca: chega com a região e o que vende já preenchidos (o teste começa com os dados da ferramenta)
+  (function(){var p=new URLSearchParams(location.search),r=p.get('regiao'),v=p.get('vende');
+    if(r){var s=document.querySelector('select[name=regiao]');if(s&&[].some.call(s.options,function(o){return o.value===r}))s.value=r;}
+    if(v){var i=document.querySelector('input[name=segmento]');if(i&&!i.value)i.value=v.slice(0,200);}})();
+  </script>
 
   <p class="terms">
     Ao criar uma conta você concorda com nossos
