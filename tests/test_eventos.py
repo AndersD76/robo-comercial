@@ -80,20 +80,25 @@ def test_experimento_estavel_por_visitante_e_respeita_recusa():
         assert not hasattr(app.g, 'experimentos')
 
 
-def test_exposicao_do_ab_ignora_robo_sem_nome(monkeypatch, fila):
-    """Regra 12 do prompt v2: robô genérico ou sem User-Agent não entra no
-    denominador do A/B (antes ~80% das exposições eram de robô)."""
+def test_exposicao_do_ab_so_no_navegador(monkeypatch, fila):
+    """Regra 12 do prompt v2: no servidor, robô (até com cara de Chrome) era a
+    maior parte das exposições. Agora só conta a página que rodou no navegador."""
     evs = []
     monkeypatch.setattr(app, '_evento', lambda nome, uid=None, **p: evs.append((nome, p)))
-    for ua, conta in (('python-requests/2.32', 0), ('', 0), ('Mozilla/5.0 (compatible; Scrapy/2.11)', 0), (CHROME, 1)):
-        evs.clear()
-        with app.app.test_request_context('/empresas/usinagem/caxias-do-sul-rs',
-                                          headers={'User-Agent': ua, 'Cookie': 'tv_vid=v1'}):
-            app.variante('pseo_cta')
-            app._trafego_pageview(app.app.response_class('<html><body>x</body></html>', mimetype='text/html'))
-        expos = [p for n, p in evs if n == 'experimento_exposto']
-        assert len(expos) == conta, ua
-        assert all(p.get('h') == 1 for p in expos)               # marca de exposição já filtrada
+    with app.app.test_request_context('/empresas/usinagem/caxias-do-sul-rs',
+                                      headers={'User-Agent': CHROME, 'Cookie': 'tv_vid=v1'}):
+        app.variante('pseo_cta')
+        app._trafego_pageview(app.app.response_class('<html><body>x</body></html>', mimetype='text/html'))
+    assert not [n for n, _ in evs if n == 'experimento_exposto']   # a página servida não conta sozinha
+    c = app.app.test_client()
+    corpo = {'nome': 'experimento_exposto', 'props': {'exp': 'pseo_cta', 'variante': 'b'}, 'path': '/empresas/x/y'}
+    c.post('/api/t/evento', json=corpo, headers={'User-Agent': CHROME})
+    c.post('/api/t/evento', json=corpo, headers={'User-Agent': 'python-requests/2.32'})          # robô: fora
+    c.post('/api/t/evento', json=dict(corpo, props={'exp': 'pseo_cta', 'variante': 'z'}),      # versão que não existe
+           headers={'User-Agent': CHROME})
+    c.post('/api/t/evento', json=dict(corpo, props={'exp': 'outro', 'variante': 'a'}), headers={'User-Agent': CHROME})
+    expos = [p for n, p in evs if n == 'experimento_exposto']
+    assert expos == [{'exp': 'pseo_cta', 'variante': 'b', 'path': '/empresas/x/y', 'js': 1}]
 
 
 def test_descadastro_em_um_clique(monkeypatch, fila):

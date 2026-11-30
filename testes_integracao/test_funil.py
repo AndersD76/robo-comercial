@@ -105,7 +105,7 @@ def test_ab_so_compara_exposicoes_sem_robo():
           *[("INSERT INTO eventos (nome, props, criado_em) VALUES ('experimento_exposto', %s, now() - interval '3 days')",
              (json.dumps({'exp': 'pseo_cta', 'variante': 'a'}),)) for _ in range(50)],
           *[("INSERT INTO eventos (nome, props) VALUES ('experimento_exposto', %s)",
-             (json.dumps({'exp': 'pseo_cta', 'variante': v, 'h': 1}),)) for v in 'aab'])
+             (json.dumps({'exp': 'pseo_cta', 'variante': v, 'js': 1}),)) for v in 'aab'])
     _exec("DELETE FROM cta_cliques WHERE cta LIKE 'pseo-topo-%'",
           "INSERT INTO cta_cliques (path, cta, created_at) VALUES ('/empresas/x/y', 'pseo-topo-a', now() - interval '3 days')",
           "INSERT INTO cta_cliques (path, cta) VALUES ('/empresas/x/y', 'pseo-topo-a')")

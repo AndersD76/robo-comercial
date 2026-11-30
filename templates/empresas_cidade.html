@@ -135,6 +135,7 @@
        onclick="if(typeof gtag==='function')gtag('event','pseo_cta_click',{cnae_slug:'{{ seg.slug }}',cidade:'{{ combo.mun_slug }}',empresas:{{ n }}})">
       {% if v_cta == 'b' %}Buscar telefone e e-mail destas empresas{% else %}Quero o contato dessas empresas{% endif %}
     </a>
+    <script>window.addEventListener('load',function(){try{if(window.tvEvento)tvEvento('experimento_exposto',{exp:'pseo_cta',variante:'{{ v_cta }}'});}catch(e){}});</script>
   </div>
 
   <h2>Lista de empresas de {{ seg.nome }} em {{ municipio }}{% if total_paginas > 1 %} (página {{ pagina }} de {{ total_paginas }}){% endif %}</h2>

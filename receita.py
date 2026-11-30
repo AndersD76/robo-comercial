@@ -94,12 +94,12 @@ def experimentos(cur):
     if not _existe(cur, 'eventos'):
         return []
     linhas = {}
-    # só exposições com robô filtrado (h=1, desde 30/11/2026); cliques e
+    # só exposições contadas no navegador (js=1, desde 30/11/2026); cliques e
     # cadastros contam a partir do mesmo instante, para a taxa comparar iguais
     desde = """COALESCE((SELECT MIN(criado_em) FROM eventos
-                         WHERE nome = 'experimento_exposto' AND props ? 'h'), now())"""
+                         WHERE nome = 'experimento_exposto' AND props ? 'js'), now())"""
     for r in _q(cur, """SELECT props->>'exp' AS exp, props->>'variante' AS v, COUNT(*) AS n
-                        FROM eventos WHERE nome = 'experimento_exposto' AND props ? 'h' GROUP BY 1, 2"""):
+                        FROM eventos WHERE nome = 'experimento_exposto' AND props ? 'js' GROUP BY 1, 2"""):
         linhas[(r['exp'], r['v'])] = {'exp': r['exp'], 'v': r['v'], 'expostos': r['n'],
                                       'cliques': 0, 'cadastros': 0}
     if _existe(cur, 'cta_cliques'):

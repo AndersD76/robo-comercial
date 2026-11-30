@@ -10647,13 +10647,8 @@ def _trafego_pageview(resp):
                 if getattr(g, 'tv_vid_novo', None):
                     resp.set_cookie('tv_vid', g.tv_vid_novo, max_age=365 * 86400,
                                     secure=request.is_secure, httponly=True, samesite='Lax')
-            # robô sem nome (UA genérico ou vazio) também fica fora do A/B: antes
-            # ~80% das exposições eram de robô (regra 12 do prompt v2). h=1 marca
-            # a exposição já filtrada; receita.experimentos só conta essas.
-            if ua and not any(b in ua for b in _BOT_UA):
-                for exp, v in (getattr(g, 'experimentos', None) or {}).items():
-                    _evento('experimento_exposto', session.get('user_id'), exp=exp,
-                            variante=v, path=request.path[:120], h=1)
+            # A exposição do A/B é contada no navegador (/api/t/evento, js=1):
+            # aqui, até robô com User-Agent de Chrome entrava (regra 12 do v2).
         html = resp.get_data(as_text=True)
         if '</body>' in html and '/api/t/cta' not in html:
             extra = (_TRAF_PRE_SCRIPT if pre else '') + _TRAF_SCRIPT
@@ -10702,6 +10697,14 @@ def api_trafego_evento():
     if nome in EVENTOS_DO_NAVEGADOR:
         _evento(nome, session.get('user_id'), origem=str(d.get('origem') or '')[:40],
                 plano=str(d.get('plano') or '')[:20])
+    elif nome == 'experimento_exposto':
+        # exposição do A/B contada no navegador (página rodou de verdade):
+        # no servidor, robô com cara de Chrome ainda era ~93% das exposições
+        p = d.get('props') if isinstance(d.get('props'), dict) else {}
+        exp, v = str(p.get('exp') or ''), str(p.get('variante') or '')
+        if v in EXPERIMENTOS.get(exp, ()):
+            _evento('experimento_exposto', session.get('user_id'), exp=exp, variante=v,
+                    path=str(d.get('path') or '')[:120], js=1)
     elif nome in _crescimento.EVENTOS_NAVEGADOR_CRESCIMENTO and _props_evento_crescimento:
         props = _props_evento_crescimento(d.get('props'))
         caminho = str(d.get('path') or '')
