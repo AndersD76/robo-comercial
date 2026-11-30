@@ -66,7 +66,7 @@ def token_saida(pid, segredo):
 
 
 def prospect_do_token(token, segredo):
-    m = re.fullmatch(r'p(\d{1,12})\.[0-9a-f]{24}', token or '')
+    m = re.fullmatch(r'p([0-9]{1,12})\.[0-9a-f]{24}', token or '')   # [0-9]: \d aceita dígito não ASCII
     if not m:
         return None
     pid = int(m.group(1))

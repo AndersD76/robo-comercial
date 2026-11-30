@@ -252,3 +252,26 @@ def test_webhook_resend_bounce_marca_todos_os_clientes_e_o_usuario(monkeypatch):
     assert esquemas == ['emp_1', 'emp_2']   # não para no primeiro cliente
     assert any('emails_marketing_off = TRUE' in s for s, _ in feitos)
     assert sum(1 for s, p in feitos if s.startswith('UPDATE empresas') and p == ('bounce', 'Fulano@Exemplo.com.br')) == 2
+
+
+def test_texto_com_acento_nunca_vira_erro_500(monkeypatch):
+    """30/11/2026: a chave colada no /admin veio com caractere fora do ASCII e
+    compare_digest(str, str) levantou TypeError (erro 500). Agora: senha errada."""
+    monkeypatch.setenv('ADMIN_KEY', 'chave-certa-123')
+    c = app.app.test_client()
+    with c.session_transaction() as s:
+        s['_csrf'] = 'tok'
+    r = c.post('/admin', data={'_csrf': 'tok', 'admin_key': 'chave-çérta'})
+    assert r.status_code == 200 and 'incorreta' in r.get_data(as_text=True)
+    r = c.post('/admin', data={'_csrf': 'tok', 'admin_key': '  chave-certa-123\n'})   # colada com espaço
+    assert r.status_code == 302
+    c2 = app.app.test_client()
+    with c2.session_transaction() as s:
+        s['_csrf'] = 'tok'
+    assert c2.post('/admin', data={'_csrf': 'tóken', 'admin_key': 'x'}).status_code == 403   # CSRF com acento
+    assert app._igual('ação', 'ação') and not app._igual('ação', 'acao') and not app._igual(None, 'x')
+    import canal_direto
+    import sequencias
+    assert canal_direto.prospect_do_token('p٣.' + 'a' * 24, 's') is None              # dígito não ASCII
+    assert sequencias.lead_do_token('l٣.' + 'a' * 24, 's') is None
+    assert c.get('/descadastrar/٣.abc').status_code in (200, 302, 404)

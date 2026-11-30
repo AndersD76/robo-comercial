@@ -223,6 +223,12 @@ def _csrf_token():
     return session['_csrf']
 
 
+def _igual(a, b):
+    """compare_digest em bytes: str com caractere fora do ASCII (vindo de URL,
+    cabeçalho ou formulário) levantava TypeError e virava erro 500."""
+    return _hmac.compare_digest(str(a or '').encode('utf-8'), str(b or '').encode('utf-8'))
+
+
 def _check_csrf():
     """Valida CSRF em forms HTML (POST sem JSON content-type)."""
     if request.method not in ('POST', 'PUT', 'DELETE'):
@@ -236,7 +242,8 @@ def _check_csrf():
     if request.path == '/api/csp-report':   # o navegador manda application/csp-report, sem sessão útil
         return
     token = request.form.get('_csrf') or request.headers.get('X-CSRF-Token', '')
-    if not token or not _hmac.compare_digest(token, session.get('_csrf', '')):
+    # em bytes: compare_digest com str fora do ASCII levantava TypeError (500)
+    if not token or not _igual(token, session.get('_csrf', '')):
         abort(403)
 
 
@@ -6296,8 +6303,8 @@ def oauth_callback(provider):
     esperado = session.pop('oauth_state', None)
     session.pop('oauth_provider', None)
     recebido = request.args.get('state', '')
-    if not esperado or not recebido or not _hmac.compare_digest(
-            str(esperado), str(recebido)):
+    if not esperado or not recebido or not _igual(
+            esperado, recebido):
         return redirect('/configurar?email_erro=state')
     if request.args.get('error') or not request.args.get('code'):
         return redirect('/configurar?email_erro=negado')
@@ -6559,7 +6566,7 @@ def _schema_do_nome_unipile(nome, agora=None):
     schema, expira, assinatura = partes
     esperado = _hmac.new(str(app.secret_key).encode(), f'unipile:{schema}:{expira}'.encode(),
                          'sha256').hexdigest()[:24]
-    return schema if _hmac.compare_digest(assinatura, esperado) and _safe_sql_name(schema) else None
+    return schema if _igual(assinatura, esperado) and _safe_sql_name(schema) else None
 
 
 @app.route('/webhook/unipile', methods=['POST'])
@@ -9128,7 +9135,7 @@ def _svix_valido(segredo, msg_id, ts, assinaturas, corpo, agora=None):
     esperado = base64.b64encode(
         _hmac.new(chave, f'{msg_id}.{ts}.{corpo}'.encode(), 'sha256').digest()).decode()
     recebidas = [s.split(',')[-1] for s in (assinaturas or '').split(' ') if s]
-    return any(_hmac.compare_digest(esperado, s) for s in recebidas)
+    return any(_igual(esperado, s) for s in recebidas)
 
 
 @app.route('/webhook/email', methods=['POST'])
@@ -10030,7 +10037,7 @@ def webhook_mercadopago():
         manifest = f'id:{data_id};request-id:{x_req_id};ts:{ts};'
         expected = _hmac.new(mp_webhook_secret.encode(), manifest.encode(),
                              'sha256').hexdigest()
-        if not _hmac.compare_digest(v1, expected):
+        if not _igual(v1, expected):
             logger.warning('MP webhook assinatura invalida')
             return jsonify({'error': 'invalid signature'}), 401
 
@@ -10307,11 +10314,13 @@ def admin_required(f):
 def admin_login():
     error = None
     if request.method == 'POST':
-        key = request.form.get('admin_key', '')
-        admin_key = os.environ.get('ADMIN_KEY', '')
+        # strip: a chave colada às vezes vem com espaço ou quebra de linha; em
+        # bytes: compare_digest com str fora do ASCII dava erro 500 (30/11/2026)
+        key = request.form.get('admin_key', '').strip()
+        admin_key = os.environ.get('ADMIN_KEY', '').strip()
         if not admin_key:
             error = 'ADMIN_KEY não configurado no servidor'
-        elif _hmac.compare_digest(key, admin_key):
+        elif _igual(key, admin_key):
             session['admin_auth'] = True
             return redirect(url_for('admin_dashboard'))
         else:
@@ -10449,7 +10458,7 @@ def _codigo_indicacao(uid):
 
 def _quem_indicou(codigo):
     uid = (codigo or '').split('-', 1)[0]
-    if uid.isdigit() and _hmac.compare_digest(_codigo_indicacao(int(uid)), codigo or ''):
+    if uid.isascii() and uid.isdigit() and _igual(_codigo_indicacao(int(uid)), codigo):
         return int(uid)
     return None
 
@@ -11225,7 +11234,7 @@ def descadastrar(token):
             conn.close()
         _evento('email_unsubscribed', None, origem='isca')
     uid = token.split('.', 1)[0]
-    valido = bool(lead_id) or (uid.isdigit() and _hmac.compare_digest(_token_descadastro(int(uid)), token))
+    valido = bool(lead_id) or (uid.isascii() and uid.isdigit() and _igual(_token_descadastro(int(uid)), token))
     if valido and lead_id:
         titulo, texto = ('Pronto, você não vai mais receber estes e-mails.',
                          'Saiu da sequência de dicas e ofertas do TurboVenda. Não enviaremos mais nada para este endereço.')
@@ -11320,7 +11329,7 @@ def cron_trial_emails():
     """Força uma passada do funil agora (o app já roda sozinho de hora em
     hora). Protegido por CRON_SECRET."""
     token = request.headers.get('X-Cron-Secret', '') or request.args.get('token', '')
-    if not CRON_SECRET or not token or not _hmac.compare_digest(token, CRON_SECRET):
+    if not CRON_SECRET or not token or not _igual(token, CRON_SECRET):
         return jsonify({'error': 'Não autorizado'}), 401
     try:
         r = _funil_rodar()
