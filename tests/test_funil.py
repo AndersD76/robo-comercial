@@ -49,11 +49,41 @@ def test_meta_usa_referencia_sem_amostra_e_marca_estimativa():
     assert sem_amostra['taxa_cadastro'] == 0.035 and sem_amostra['necessarios_mes'] == 1429
 
 
-def test_regra_de_parar_so_com_amostra_medida():
+def test_regras_nunca_param_o_trafego():
     m = _m(1200, 80, 50, 0)
-    assert funil.regras(m, m)[0][0] == 'parar_conteudo'
-    m['total']['qualificados_estimados'] = True                               # estimativa não para nada
-    assert not any(a[0] == 'parar_conteudo' for a in funil.regras(m, m))
+    assert funil.regras(m, m)[0][0] == 'foco_conversao'                      # esforço extra na conversão
+    assert not any(a[0] == 'parar_conteudo' for a in funil.regras(m, m))     # a produção segue
+    m['total']['qualificados_estimados'] = True                               # estimativa não decide nada
+    assert not any(a[0] == 'foco_conversao' for a in funil.regras(m, m))
+    abaixo = {'abaixo': True, 'real': 497, 'meta': 560, 'marco': 30}
+    assert ('acelerar' in [a[0] for a in funil.regras(m, m, abaixo)])
+    assert 'acelerar' not in [a[0] for a in funil.regras(m, m, dict(abaixo, abaixo=False))]
+
+
+def test_meta_de_trafego_em_rampa_por_canal():
+    base = {'busca': 357, 'referencia': 138, 'social': 2, 'ia': 55}
+    linhas = funil.meta_trafego(base, 710, estimativa=True)
+    total = {mc: sum(x['meta'] for x in linhas if x['marco'] == mc) for mc in funil.MARCOS}
+    assert sum(base.values()) < total[30] < total[60] < total[90] and total[90] >= 710
+    por = {(x['marco'], x['canal']): x['meta'] for x in linhas}
+    assert por[(90, 'outbound')] > por[(30, 'outbound')] > 0                  # canal novo ganha meta própria
+    assert all(x['meta'] >= x['base'] for x in linhas) and all(x['estimativa'] for x in linhas)
+    parado = funil.meta_trafego(base, 300)                                     # base já cobre: manter
+    assert all(x['meta'] == x['base'] for x in parado)
+    assert abs(sum(funil.PESOS_PLANO.values()) - 1) < 1e-9
+    assert {c for c, _ in funil.CANAIS_TRAFEGO} == set(funil.PESOS_PLANO)
+
+
+def test_marco_status_e_ritmo():
+    ini = dt.date(2026, 11, 30)
+    assert funil.marco_atual(ini, ini) == 30 and funil.marco_atual(ini, ini + dt.timedelta(days=31)) == 60
+    assert funil.marco_atual(ini, ini + dt.timedelta(days=200)) == 90
+    linhas = funil.meta_trafego({'busca': 400}, 700)
+    st = funil.status_trafego(linhas, {'busca': 420}, ini, ini + dt.timedelta(days=3))
+    assert st['marco'] == 30 and st['abaixo'] and st['real'] == 420 and st['meta'] == 500
+    assert st['marco_em'] == dt.date(2026, 12, 30)
+    assert funil.ritmo(True) == {'paginas_dia': 100, 'lote_semana': 300, 'toques_dia': 30, 'acelerado': True}
+    assert funil.ritmo(False)['paginas_dia'] == 50 and 100 <= funil.ritmo(False)['lote_semana'] <= 300
 
 
 def test_canais_e_estagios():

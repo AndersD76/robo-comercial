@@ -54,7 +54,7 @@ document.addEventListener('click', function(e){
     <button type="submit">Filtrar</button>
   </form>
   {% if d._erros %}<p class="erro">Seções sem dados ainda: {{ d._erros|join(', ') }}</p>{% endif %}
-  <nav class="abas"><a href="#funil">Funil</a><a href="#contatar">Contatar agora</a><a href="#canal">Canal direto</a>
+  <nav class="abas"><a href="#funil">Funil</a><a href="#trafego">Tráfego</a><a href="#contatar">Contatar agora</a><a href="#canal">Canal direto</a>
     <a href="#conteudo">Conteúdo</a><a href="#seo">SEO</a><a href="#geo">IA</a><a href="#conversao">Conversão</a>
     <a href="#top">Top 20</a><a href="#revisao">Revisão</a><a href="#leads">Leads</a><a href="#links">Links</a><a href="#parcerias">Parcerias</a>
     <a href="#distribuicao">Distribuição</a><a href="#mapa">Mapa</a><a href="#tempo">Linha do tempo</a><a href="#custo">Custos</a></nav>
@@ -97,6 +97,29 @@ document.addEventListener('click', function(e){
   <h3>Mudanças de conversão (ler antes/depois com amostra suficiente)</h3>
   {{ tabela(d.funil_mudancas, [('em','Quando'),('area','Área'),('mudanca','Mudança'),('hipotese','Hipótese'),('metrica','Métrica')]) }}
 
+  <h2 id="trafego">Tráfego qualificado × meta</h2>
+  {% if trafego %}
+  <div class="cards">
+    <div class="card" style="border-color:{{ 'rgba(248,113,113,.5)' if trafego.abaixo else 'rgba(74,222,128,.5)' }}"><b>{{ trafego.real }} de {{ trafego.meta }}</b>
+      <span>visitantes qualificados/mês (30 dias) × meta do marco de {{ trafego.marco }} dias, até {{ trafego.marco_em.strftime('%d/%m/%Y') }}{% if trafego.abaixo %} · <span class="erro">abaixo da meta</span>{% endif %}</span></div>
+    <div class="card"><b>{{ ritmo.paginas_dia }}/dia · {{ ritmo.lote_semana }}/semana</b><span>páginas geradas (teto do orçamento do mês) e publicadas por onda; ritmo {{ 'acelerado: tráfego abaixo da meta' if ritmo.acelerado else 'normal' }}</span></div>
+    <div class="card"><b>{{ ritmo.toques_dia }}/dia</b><span>primeiros toques do canal direto (cadência)</span></div>
+  </div>
+  <div class="tab"><table><thead><tr><th>Canal</th><th class="n">Linha de base</th><th class="n">Meta 30 dias</th><th class="n">Meta 60 dias</th><th class="n">Meta 90 dias</th><th class="n">Real (30 dias)</th><th class="n">% da meta do marco</th></tr></thead><tbody>
+  {% for x in tabela_trafego %}<tr><td>{{ x.nome }}</td><td class="n">{{ x.base }}</td><td class="n">{{ x.m30 }}</td><td class="n">{{ x.m60 }}</td><td class="n">{{ x.m90 }}</td>
+    <td class="n">{{ x.real }}</td><td class="n">{{ '%.0f%%'|format(x.pct * 100) if x.pct is not none else '—' }}</td></tr>{% endfor %}
+  </tbody></table></div>
+  <p class="sub">Meta = rampa da linha de base (congelada em {{ trafego.inicio.strftime('%d/%m/%Y') }}) até os visitantes qualificados necessários para a meta de assinaturas{% if trafego.estimativa %} (estimativa: teste → pago ainda sem amostra, usa a referência){% endif %}. A divisão do que falta por canal é o plano de onde vem o crescimento ({% for c, nome in canais_trafego %}{{ nome }} {{ '%.0f'|format(pesos[c] * 100) }}%{% if not loop.last %}, {% endif %}{% endfor %}), não previsão.</p>
+  {% else %}<p class="vazio">A meta de tráfego aparece depois da próxima medição do funil.</p>{% endif %}
+  <h3>Semana a semana</h3>
+  {% if d.trafego_semanal %}<div class="tab"><table><thead><tr><th>Semana de</th><th class="n">Total</th>{% for c, nome in canais_trafego %}<th class="n">{{ nome }}</th>{% endfor %}<th>Origem</th></tr></thead><tbody>
+  {% for s in d.trafego_semanal %}<tr><td>{{ s.semana.strftime('%d/%m') }}</td><td class="n">{{ s.total }}</td>{% for c, nome in canais_trafego %}<td class="n">{{ s[c] }}</td>{% endfor %}
+    <td><small>{{ 'medido' if s.medido else 'estimativa (entradas humanas em página do ICP)' }}</small></td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<p class="vazio">Sem dado ainda.</p>{% endif %}
+  {% if crescem %}<p class="sub"><b>Canais que mais crescem</b> (última semana completa × anterior): {% for x in crescem[:3] %}{{ x.nome }} {{ '%+d'|format(x.dif) }} ({{ x.antes }} → {{ x.agora }}){% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+  <h3>Páginas que mais trazem visitante qualificado (28 dias)</h3>
+  {{ tabela(d.trafego_paginas, [('pagina','Página de entrada'),('#n','Visitantes')], 'Sem dado ainda.') }}
+
   <h2 id="contatar">Contatar agora (você envia; contato em até 5 min úteis converte mais)</h2>
   {% if d.contatar %}<div class="tab"><table><thead><tr><th>Quem</th><th>Motivo</th><th class="n">Prior.</th><th>Mensagem pronta</th><th></th></tr></thead><tbody>
   {% for r in d.contatar %}<tr><td>{{ r.empresa or '' }}<br><small>{{ r.email }}</small></td><td><small>{{ r.motivo }}</small></td><td class="n">{{ r.prioridade }}</td>
@@ -109,6 +132,7 @@ document.addEventListener('click', function(e){
 
   <h2 id="canal">Canal direto: prospects de hoje</h2>
   <p class="sub">{{ base_legal }}</p>
+  {% if d.cadencia %}<p class="sub"><b>Cadência:</b> {{ d.cadencia.feitos_hoje }} de {{ d.cadencia.toques_dia }} primeiros toques hoje, mais os retornos devidos (D+2, D+5, D+10).</p>{% endif %}
   {% if d.prospects_resumo %}<p class="sub">{% for r in d.prospects_resumo %}{{ r.status }}: <b>{{ r.n }}</b>{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
   {% if d.prospects %}<div class="tab"><table><thead><tr><th>Empresa</th><th class="n">Encaixe</th><th>Toque</th><th>WhatsApp</th><th>E-mail</th><th>LinkedIn</th><th></th></tr></thead><tbody>
   {% for p in d.prospects %}<tr><td>{{ p.empresa }}<br><small>{{ p.cidade }}/{{ p.uf }} · {{ p.segmento }} · {{ p.email }}{% if p.telefone %} · {{ p.telefone }}{% endif %}{% if p.socio_nome %} · sócio: {{ p.socio_nome }}{% endif %}</small></td>
@@ -200,7 +224,7 @@ document.addEventListener('click', function(e){
   <h3>Artigos de convidado e textos de diretório (prontos para disparar)</h3>
   {% for p in d.pecas %}<details><summary><b>{{ p.tipo }}</b>: {{ p.titulo }} {% if p.destino %}<small>→ {{ p.destino }}</small>{% endif %}</summary><pre>{{ p.texto }}…</pre></details>{% else %}<p class="vazio">Nada ainda.</p>{% endfor %}
 
-  <h2 id="distribuicao">Fila de distribuição (LinkedIn e vídeo curto)</h2>
+  <h2 id="distribuicao">Fila de distribuição (LinkedIn, vídeo curto e grupos/comunidades)</h2>
   {% if d.distribuicao %}<div class="tab"><table><thead><tr><th>Página</th><th>Canal</th><th>Texto</th><th>Status</th></tr></thead><tbody>
   {% for r in d.distribuicao %}<tr><td><small>{{ r.url }}</small></td><td>{{ r.canal }}</td><td><details><summary>ver</summary><pre>{{ r.texto }}
 

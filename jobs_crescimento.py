@@ -178,25 +178,33 @@ def passada(m, agora=None, forcar=()):
             etapa('reavaliar', nunca('reavaliar'), lambda: reavaliar(m, c))
             etapa('mapa_estagio', nunca('mapa_estagio'), lambda: mapa_buscas.atualizar_estagios(c))
             etapa('podar_satelites', True, lambda: mapa_buscas.podar_satelites(c))
-            c.execute("SELECT COUNT(*) AS n FROM conteudo_paginas WHERE tipo = 'satelite'")
-            etapa('satelites', c.fetchone()['n'] < 200 and nunca('satelites', 0.25),
-                  lambda: sem.semear(c, [], mapa_buscas.alvos_satelites(c, 200)))
-            # funil de assinaturas (prompt v2): mede, diagnostica e decide o que
-            # pode ser gerado e publicado; ativação e fila de contato humano
+            # Onda 2 (prompt v2): fila contínua de satélites e modelos tirados do
+            # mapa de buscas (antes parava em 200 satélites no total)
+            c.execute("""SELECT tipo, COUNT(*) AS n FROM conteudo_paginas WHERE status = 'pendente'
+                         AND tipo IN ('satelite', 'modelo') GROUP BY 1""")
+            pendentes = {r['tipo']: r['n'] for r in c.fetchall()}
+            etapa('satelites', pendentes.get('satelite', 0) < 100 and nunca('satelites', 0.25),
+                  lambda: sem.semear(c, [], mapa_buscas.alvos_satelites(c, 150)))
+            etapa('modelos_mapa', pendentes.get('modelo', 0) < 40 and nunca('modelos_mapa'),
+                  lambda: sem.semear(c, [], mapa_buscas.alvos_modelos(c, 60)))
+            # funil de assinaturas (prompt v2): mede, diagnostica, compara o
+            # tráfego com a meta do marco e decide ritmo e ondas; ativação e
+            # fila de contato humano
             etapa('ativacao', True, lambda: ativacao_passada(m, c))
             etapa('funil', nunca('funil', 0.25), lambda: funil_passada(c, agora))
-            pol = politica_atual(c)
+            pol, rit = politica_atual(c), ritmo_atual(c)
             tipos_ok = funil.tipos_liberados(pol)
             teto = {t: pol['T2_limite_semana'] for t, e in funil.ESTAGIO_DO_TIPO.items()
                     if e == 'T2' and pol.get('T2_limite_semana')}
+            lote = int(pol.get('lote_semana') or ONDA_TAMANHO)
             etapa('primeira_onda', _sem_ondas(c),
-                  lambda: cm.publicar_onda(c, limite_total=ONDA_TAMANHO, tipos=tipos_ok, teto_tipo=teto))
+                  lambda: cm.publicar_onda(c, limite_total=lote, tipos=tipos_ok, teto_tipo=teto))
             cliente = _cliente_ia()
             if cliente:
                 ctx = _contexto_fn(m, c)
                 etapa('lotes', True, lambda: gen.processar_lotes(conn, cliente, ctx, _avaliador(m)))
                 etapa('gerar', nunca('gerar') and agora.hour >= 10,
-                      lambda: gen.enviar_lote(conn, cliente, ctx, tipos=tipos_ok))
+                      lambda: gen.enviar_lote(conn, cliente, ctx, tipos=tipos_ok, por_dia=rit['paginas_dia']))
                 etapa('convidados', nunca('convidados') and agora.hour >= 11, lambda: artigos_convidados(c, cliente))
             etapa('distribuicao', True, lambda: distribuicao(c))
             etapa('canal_direto', nunca('canal_direto'), lambda: canal_direto_passada(m, c))
@@ -206,7 +214,7 @@ def passada(m, agora=None, forcar=()):
             etapa('alertas', nunca('alertas') and agora.hour >= 8, lambda: alertas(m, c))
             etapa('resumo', agora.weekday() == 0 and agora.hour >= 8 and nunca('resumo', 6), lambda: resumo_semanal(m, c))
             etapa('onda', agora.weekday() == 0 and agora.hour >= 9 and nunca('onda', 6),
-                  lambda: cm.publicar_onda(c, limite_total=ONDA_TAMANHO, tipos=tipos_ok, teto_tipo=teto))
+                  lambda: cm.publicar_onda(c, limite_total=lote, tipos=tipos_ok, teto_tipo=teto))
             etapa('medir_ondas', nunca('medir_ondas', 6) and agora.hour >= 9, lambda: medir_ondas(c))
             etapa('sitemap_gsc', nunca('sitemap_gsc', 7) and agora.hour >= 9, lambda: enviar_sitemap_gsc())
         finally:
@@ -248,6 +256,16 @@ MUDANCAS_ETAPA4 = [
      'paywall_viewed e checkout_started', 'v2:modal'),
     ('conteudo', 'Ondas condicionadas ao funil: T1 sempre; T2 e T3 só com as condições da Etapa 8',
      'gargalo é teste → pago; mais tráfego de topo não vira assinatura', 'cadastro por estágio', 'v2:ondas'),
+    ('conteudo', 'Revisão do v2: Ondas 1 (T1) e 2 (T2) sem esperar conversão, em lotes semanais de 150–300; '
+     'Onda 3 (T3) pela indexação ≥ 50% das ondas T1/T2; fila contínua de satélites e modelos do mapa',
+     'sem volume nenhuma taxa fica mensurável; o freio é qualidade e indexação, não a taxa de cadastro',
+     'visitantes qualificados por canal × meta do marco', 'v2b:ondas'),
+    ('trafego', 'Meta de tráfego 30/60/90 dias por canal e ritmo automático: abaixo da meta, 100 páginas/dia '
+     '(teto do orçamento), lote de 300/semana e 30 primeiros toques/dia no canal direto',
+     'a meta de assinaturas pede 700+ visitantes qualificados/mês; a base é ~500', 'tráfego real × meta do marco',
+     'v2b:ritmo'),
+    ('canal', 'Canal direto e "contatar agora" com envio em 1 clique (WhatsApp/e-mail com a mensagem pronta)',
+     'cada mensagem levava minutos para copiar e colar; ninguém enviou nenhuma', 'toques enviados por dia', 'v2b:1clique'),
 ]
 
 
@@ -286,16 +304,26 @@ def funil_passada(c, agora):
     med = {d: funil.medir(c, d) for d in (7, 30, 90)}
     meta = funil.meta_do_mes(med[30], funil.meta_configurada())
     funil.gravar(c, agora.date(), med, meta)
+    _, trafego = funil.gravar_meta_trafego(c, agora.date(), med[30], meta)
     g, motivo, insuf = funil.gargalo(med[90])
-    pol = funil.politica_ondas(c, med[90])
-    regras = funil.regras(med[90], med[30])
+    pol = funil.politica_ondas(c, med[90], abaixo_meta=trafego['abaixo'])
+    rit = funil.ritmo(trafego['abaixo'])
+    regras = funil.regras(med[90], med[30], trafego)
+    if rit['acelerado']:   # a ação fica registrada na linha do tempo do painel, uma vez por semana
+        cfg.anotar(c, 'ritmo', f"Tráfego qualificado {trafego['real']}/mês abaixo da meta do marco de {trafego['marco']} "
+                               f"dias ({trafego['meta']}/mês): {rit['paginas_dia']} páginas/dia (teto do orçamento), "
+                               f"lote de {rit['lote_semana']}/semana e {rit['toques_dia']} primeiros toques/dia no canal "
+                               'direto', ref=f"ritmo:{agora.strftime('%G-%V')}")
+    resumo_trafego = {k: trafego[k] for k in ('marco', 'marco_em', 'meta', 'real', 'abaixo')}
     c.execute("""INSERT INTO conteudo_execucoes (etapa, resultado) VALUES ('politica_ondas', %s)
                  ON CONFLICT (etapa) DO UPDATE SET em = now(), resultado = EXCLUDED.resultado""",
-              (json.dumps({'politica': pol, 'regras': regras}, ensure_ascii=False, default=str),))
+              (json.dumps({'politica': pol, 'regras': regras, 'ritmo': rit, 'trafego': resumo_trafego},
+                          ensure_ascii=False, default=str),))
     c.connection.commit()
     t = med[30]['total']
     return {'gargalo': g, 'insuficiente': insuf, 'qualificados_30d': t['qualificados'], 'cadastros_30d': t['cadastros'],
-            'pagantes_30d': t['pagantes'], 'politica': {k: pol[k] for k in ('T1', 'T2', 'T3')}}
+            'pagantes_30d': t['pagantes'], 'politica': {k: pol[k] for k in ('T1', 'T2', 'T3')},
+            'trafego': resumo_trafego, 'ritmo': rit}
 
 
 def canal_direto_passada(m, c):
@@ -309,16 +337,27 @@ def canal_direto_passada(m, c):
     return {'prospects_novos': novos, 'parcerias_novas': canal_direto.semear_parcerias(c)}
 
 
-def politica_atual(c):
-    """Última política gravada pelo funil (sem ela: só T1, por prudência)."""
+def _politica_salva(c):
     try:
         c.execute("SELECT resultado FROM conteudo_execucoes WHERE etapa = 'politica_ondas'")
         r = c.fetchone()
         if r and r['resultado']:
-            return json.loads(r['resultado'])['politica']
+            return json.loads(r['resultado'])
     except Exception:
         c.connection.rollback()
-    return {'T1': True, 'T2': False, 'T3': False, 'T2_limite_semana': None, 'motivos': ['sem medida ainda']}
+    return {}
+
+
+def politica_atual(c):
+    """Última política gravada pelo funil. Sem ela: Ondas 1 e 2 (T1 e T2),
+    que não esperam conversão; a Onda 3 espera a medida de indexação."""
+    return _politica_salva(c).get('politica') or {
+        'T1': True, 'T2': True, 'T3': False, 'T2_limite_semana': None, 'lote_semana': funil.RITMO['lote_semana'][0],
+        'motivos': ['sem medida ainda']}
+
+
+def ritmo_atual(c):
+    return _politica_salva(c).get('ritmo') or funil.ritmo(False)
 
 
 def _sem_ondas(c):
@@ -528,11 +567,38 @@ def distribuicao(c, limite=40):
                    f"[3-15s] Resposta direta: {p['resposta']}\n"
                    + ''.join(f'[{15 + i * 8}-{23 + i * 8}s] {t}\n' for i, t in enumerate(topicos))
                    + f'[40-45s] Chamada: "O link com o modelo está na descrição."\nDescrição: {link_vid}')
-        for canal, texto, link in (('linkedin', post, link_li), ('video', roteiro, link_vid)):
+        link_com = cfg.com_utm(cfg.SITE + p['url'], 'comunidade', 'social', slug)
+        comunidade = _texto_comunidade(p['h1'], p['resposta'], topicos, link_com)
+        for canal, texto, link in (('linkedin', post, link_li), ('video', roteiro, link_vid),
+                                   ('comunidade', comunidade, link_com)):
             c.execute("""INSERT INTO fila_distribuicao (url, canal, texto, link_utm) VALUES (%s, %s, %s, %s)
                          ON CONFLICT (url, canal) DO NOTHING""", (p['url'], canal, texto, link))
             n += c.rowcount
+    # cada isca também vira post e versão para comunidade (Etapa 11)
+    for isca_id, isca in iscas.ISCAS.items():
+        url = iscas.url_de(isca_id)
+        titulo = isca.get('titulo') or isca.get('nome') or isca_id
+        resumo = isca.get('resposta') or isca.get('descricao') or ''
+        link_li = cfg.com_utm(cfg.SITE + url, 'linkedin', 'social', isca['slug'])
+        link_com = cfg.com_utm(cfg.SITE + url, 'comunidade', 'social', isca['slug'])
+        post = f'{titulo}\n\n{resumo}\n\nGrátis e sem cadastro para ver o resultado na tela: {link_li}\n\n#vendasb2b #prospeccao'
+        for canal, texto, link in (('linkedin', post, link_li),
+                                   ('comunidade', _texto_comunidade(isca.get('h1') or titulo, resumo, [], link_com),
+                                    link_com)):
+            c.execute("""INSERT INTO fila_distribuicao (url, canal, texto, link_utm) VALUES (%s, %s, %s, %s)
+                         ON CONFLICT (url, canal) DO NOTHING""", (url, canal, texto, link))
+            n += c.rowcount
     return n
+
+
+def _texto_comunidade(titulo, resposta, topicos, link):
+    """Versão para grupos e comunidades do ICP (WhatsApp, LinkedIn, fóruns):
+    começa pelo conteúdo, link no fim, sem pitch. Antes de postar, confira a
+    regra do grupo sobre links."""
+    return (f'{titulo}: deixo aqui um resumo que pode ajudar quem prospecta empresas.\n\n{resposta}\n\n'
+            + ''.join(f'• {t}\n' for t in topicos)
+            + f'\nTexto completo (grátis): {link}\n\n'
+            '[Confira a regra do grupo sobre links antes de postar; se não puder, poste só o resumo.]')
 
 
 def semear_offpage(c):
@@ -774,6 +840,11 @@ def resumo_semanal(m, c):
                       f"{t['aha']} com o 1º lead → {t['ativados']} ativados (lead contatado) → {t['pagantes']} pagantes.</p>"
                       f"<p><b>Gargalo atual (90 dias):</b> {escape(g)}: {escape(motivo)}"
                       f"{' (amostra insuficiente)' if insuf else ''}.</p>")
+        tr = _politica_salva(c).get('trafego')
+        if tr:
+            linhas.append(f"<p><b>Tráfego qualificado:</b> {tr['real']}/mês × meta de {tr['meta']}/mês no marco de "
+                          f"{tr['marco']} dias" + (' (abaixo da meta: ritmo de publicação e canal direto acelerados)'
+                                                    if tr['abaixo'] else '') + '.</p>')
         c.execute("SELECT COUNT(*) AS n FROM contatos_humanos WHERE status = 'pendente'")
         fila = c.fetchone()['n']
         if fila:

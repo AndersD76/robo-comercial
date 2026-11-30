@@ -316,6 +316,40 @@ def _parecida(a, b):
     return bool(ta and tb) and len(ta & tb) / len(ta | tb) >= 0.6
 
 
+_MODELO = re.compile(r'\b(modelo|template|planilha|checklist|roteiro|script)\b')
+
+
+def alvos_modelos(cur, n=60):
+    """Onda 2: modelos e planilhas que o ICP procura e ainda não têm página.
+    Uma página por intenção; variação de um modelo que já existe ("planilha
+    de prospecção excel" × "planilha de prospecção") não vira página nova."""
+    cur.execute("SELECT consulta FROM conteudo_paginas WHERE tipo = 'modelo' AND consulta IS NOT NULL")
+    existentes = [r['consulta'] for r in cur.fetchall()]
+    cur.execute("""SELECT consulta, cluster, prioridade FROM mapa_buscas
+                   WHERE tipo_pagina = 'modelo' AND pagina IS NULL AND length(consulta) >= 12
+                   ORDER BY prioridade DESC, impressoes_28d DESC NULLS LAST LIMIT %s""", (n * 8,))
+    escolhidas = []
+    for r in cur.fetchall():
+        q = cm.sem_acento(r['consulta'].lower())
+        if not _MODELO.search(q) or not re.search(_ICP, q):
+            continue
+        if any(_parecida(r['consulta'], e) for e in existentes) or \
+                any(_parecida(r['consulta'], e['consulta']) for e in escolhidas):
+            continue
+        escolhidas.append(dict(r))
+        if len(escolhidas) >= n:
+            break
+    saida = []
+    for e in escolhidas:
+        url = '/modelos/' + cm.slugify(e['consulta'], 70)
+        cluster = e['cluster'] if e['cluster'] in cfg.CLUSTERS else 'prospeccao'
+        saida.append({'url': url, 'tipo': 'modelo', 'cluster': cluster, 'consulta': e['consulta'],
+                      'isca': cfg.CLUSTERS.get(cluster, {}).get('isca') or 'diagnostico-prospeccao',
+                      'extra': {'prioridade': int(e['prioridade'] or 50)}})
+        cur.execute('UPDATE mapa_buscas SET pagina = %s WHERE consulta = %s', (url, e['consulta']))
+    return saida
+
+
 def alvos_satelites(cur, n=200):
     """Consultas informacionais sem página, das de maior prioridade, sem
     quase-duplicatas (uma página por intenção)."""

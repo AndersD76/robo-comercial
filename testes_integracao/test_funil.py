@@ -151,3 +151,63 @@ def test_painel_mostra_o_funil_e_as_filas():
     assert 'Funil de assinaturas' in html and 'Gargalo atual' in html
     assert 'Contatar agora' in html and 'Canal direto' in html and 'Legítimo interesse' in html
     assert 'https://wa.me/55' in html and 'mailto:' in html and 'linkedin.com/search' in html   # envio em 1 clique
+    # meta de tráfego 30/60/90 por canal ao lado do funil, com ritmo e cadência
+    assert sql('SELECT COUNT(*) AS n FROM funil_meta_trafego')[0]['n'] == 3 * 6
+    assert 'Tráfego qualificado × meta' in html and 'Meta 90 dias' in html and 'Semana a semana' in html
+    assert 'primeiros toques hoje' in html
+    salvo = json.loads(sql("SELECT resultado FROM conteudo_execucoes WHERE etapa = 'politica_ondas'")[0]['resultado'])
+    assert salvo['politica']['T2'] and salvo['ritmo']['paginas_dia'] in (50, 100) and 'marco' in salvo['trafego']
+
+
+def test_ondas_nao_esperam_conversao_e_t3_espera_indexacao():
+    import crescimento as cfg
+    import funil as f
+    conn = A._conn()
+    try:
+        c = conn.cursor()
+        cfg.criar_tabelas(c)
+        conn.commit()
+        pol = f.politica_ondas(c)
+        assert pol['T1'] and pol['T2'] and not pol['T3']                          # sem medida de indexação
+        c.execute("""INSERT INTO conteudo_ondas (tipo, paginas, inspecionadas, indexadas, medida_em, publicada_em)
+                     VALUES ('satelite', 40, 40, 12, now(), now() - interval '22 days') RETURNING id""")
+        onda = c.fetchone()['id']
+        for i in range(30):
+            c.execute("INSERT INTO conteudo_qualidade (url, aprovado, nota) VALUES (%s, true, 100)", (f'/blog/q-{i}',))
+        conn.commit()
+        assert not f.politica_ondas(c)['T3']                                     # 30% indexado: espera
+        c.execute('UPDATE conteudo_ondas SET indexadas = 30 WHERE id = %s', (onda,))
+        conn.commit()
+        pol = f.politica_ondas(c, abaixo_meta=True)
+        assert pol['T3'] and pol['lote_semana'] == 300                            # 75% indexado e portão aprovando
+        c.execute('DELETE FROM conteudo_ondas WHERE id = %s', (onda,))
+        c.execute("DELETE FROM conteudo_qualidade WHERE url LIKE '/blog/q-%%'")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_modelos_do_mapa_sem_duplicar_o_que_existe():
+    import conteudo_motor as cm
+    import crescimento as cfg
+    import mapa_buscas as mb
+    conn = A._conn()
+    try:
+        c = conn.cursor()
+        cfg.criar_tabelas(c)
+        cm.salvar(c, '/modelos/planilha-de-prospeccao-de-clientes', {
+            'tipo': 'modelo', 'cluster': 'prospeccao', 'consulta': 'planilha de prospecção de clientes', 'titulo': 'T',
+            'h1': 'T', 'resposta': 'R.', 'corpo': '<p>x</p>', 'status': 'publicada'})
+        for q in ('planilha de prospecção de clientes excel', 'roteiro de ligação para prospecção b2b',
+                  'roteiro de ligação de prospecção b2b', 'modelo de bolo de cenoura'):
+            mb.gravar(c, q, 'teste', impressoes=100)
+            c.execute("UPDATE mapa_buscas SET tipo_pagina = 'modelo', pagina = NULL WHERE consulta = %s", (q,))
+        alvos = mb.alvos_modelos(c, 10)
+        conn.commit()
+    finally:
+        conn.close()
+    consultas = [a['consulta'] for a in alvos]
+    assert 'planilha de prospecção de clientes excel' not in consultas            # já existe: reforço, não página
+    assert 'modelo de bolo de cenoura' not in consultas                           # fora do ICP
+    assert sum('roteiro de ligação' in q for q in consultas) == 1                  # uma página por intenção
+    assert all(a['url'].startswith('/modelos/') and a['isca'] for a in alvos)

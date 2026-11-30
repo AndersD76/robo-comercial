@@ -237,14 +237,42 @@ def dados_painel(c, filtro=None):
         return saida
     secao('funil', funil_ultimo)
     secao('funil_meta', lambda: todos('SELECT * FROM funil_meta ORDER BY data DESC LIMIT 1'))
+    # tráfego ao lado do funil (prompt v2): meta 30/60/90 por canal, semana a
+    # semana, páginas que mais trazem visitante qualificado
+    import funil as _funil
+    secao('trafego_meta', lambda: todos("""SELECT * FROM funil_meta_trafego
+                                           WHERE inicio = (SELECT MIN(inicio) FROM funil_meta_trafego)
+                                           ORDER BY marco, canal"""))
+    secao('trafego_semanal', lambda: _funil.trafego_semanal(c, 8))
+
+    def paginas_que_trazem():
+        medidas = todos("""SELECT props->>'lp' AS pagina, COUNT(*) AS n, true AS medido FROM eventos
+                           WHERE nome = 'visitante_qualificado' AND criado_em > now() - interval '28 days'
+                           GROUP BY 1 ORDER BY 2 DESC LIMIT 15""")
+        if sum(r['n'] for r in medidas) >= 50:
+            return medidas
+        return todos(f"""SELECT path AS pagina, COUNT(*) AS n, false AS medido FROM pageviews
+                         WHERE entrada AND NOT is_bot AND COALESCE(robo, '') = '' AND created_at > now() - interval '28 days'
+                           AND path ~ %s AND {_funil.SQL_CANAL_PAGEVIEW} <> 'direto'
+                         GROUP BY 1 ORDER BY 2 DESC LIMIT 15""", (_funil.PAGINAS_ICP.pattern,))
+    secao('trafego_paginas', paginas_que_trazem)
     secao('funil_politica', lambda: todos("SELECT resultado FROM conteudo_execucoes WHERE etapa = 'politica_ondas'"))
     secao('funil_mudancas', lambda: todos('SELECT em, area, mudanca, hipotese, metrica FROM funil_mudancas ORDER BY em DESC LIMIT 30'))
     secao('contatar', lambda: todos("""SELECT id, tipo, email, empresa, motivo, prioridade, assunto, mensagem, status, criado_em
                                        FROM contatos_humanos WHERE status = 'pendente'
                                        ORDER BY prioridade DESC, criado_em LIMIT 60"""))
-    secao('prospects', lambda: todos("""SELECT * FROM prospects WHERE status IN ('novo', 'enviado') AND passo < 4
-                                        AND (proximo_em IS NULL OR proximo_em <= now())
-                                        ORDER BY encaixe DESC, id LIMIT 40"""))
+    def prospects_do_dia():
+        """Retornos devidos (D+2/D+5/D+10) e os primeiros toques do dia até a
+        cadência do ritmo (20/dia; 30 com o tráfego abaixo da meta)."""
+        import jobs_crescimento as jobs
+        toques = int(jobs.ritmo_atual(c).get('toques_dia') or 20)
+        feitos = todos("SELECT COUNT(*) AS n FROM prospects WHERE passo = 1 AND atualizado_em >= current_date")[0]['n']
+        d['cadencia'] = {'toques_dia': toques, 'feitos_hoje': feitos}
+        retornos = todos("""SELECT * FROM prospects WHERE status = 'enviado' AND passo < 4 AND proximo_em <= now()
+                            ORDER BY proximo_em, encaixe DESC LIMIT 60""")
+        return retornos + todos("SELECT * FROM prospects WHERE status = 'novo' ORDER BY encaixe DESC, id LIMIT %s",
+                                (max(0, toques - feitos),))
+    secao('prospects', prospects_do_dia)
     secao('prospects_resumo', lambda: todos("""SELECT status, COUNT(*) AS n FROM prospects GROUP BY 1 ORDER BY 2 DESC"""))
     secao('parcerias', lambda: todos('SELECT * FROM parcerias ORDER BY status = \'novo\' DESC, tipo, nome'))
     secao('custo_mes', lambda: todos("""SELECT COALESCE(SUM(custo_usd), 0) AS usd, COALESCE(SUM(concluidos), 0) AS paginas
@@ -264,6 +292,39 @@ def receita_por_cluster(c, mapa_paginas):
             x = por.setdefault(cl, {'cluster': cl, 'primeiro': 0.0, 'ultimo': 0.0})
             x[chave] += float(r['valor'] or 0)
     return sorted(por.values(), key=lambda x: -(x['primeiro'] + x['ultimo']))
+
+
+def montar_trafego(funil, dados, hoje=None):
+    """Tráfego real (30 dias, por canal) × meta do marco vigente, e a tabela
+    base × metas 30/60/90 × real por canal."""
+    linhas = dados.get('trafego_meta') or []
+    if not linhas:
+        return None, []
+    import datetime as _dt
+    real = {x['canal']: x.get('qualificados') or 0 for x in (dados.get('funil') or {}).get(30, [])}
+    trafego = funil.status_trafego(linhas, real, linhas[0]['inicio'], hoje or _dt.date.today())
+    por = {}
+    for x in linhas:
+        por.setdefault(x['canal'], {'base': x['base'], 'estimativa': x['estimativa']})[x['marco']] = x['meta']
+    tabela = []
+    for canal, nome in funil.CANAIS_TRAFEGO:
+        x = por.get(canal, {})
+        meta_marco = x.get(trafego['marco']) or 0
+        tabela.append({'canal': canal, 'nome': nome, 'base': x.get('base', 0), 'm30': x.get(30), 'm60': x.get(60),
+                       'm90': x.get(90), 'real': real.get(canal, 0),
+                       'pct': (real.get(canal, 0) / meta_marco) if meta_marco else None})
+    trafego['estimativa'] = any(x.get('estimativa') for x in por.values())
+    return trafego, tabela
+
+
+def canais_que_crescem(funil, semanas):
+    """Última semana completa × a anterior, por canal (a semana corrente fica de fora)."""
+    if len(semanas) < 3:
+        return []
+    agora, antes = semanas[-2], semanas[-3]
+    return sorted(({'nome': nome, 'agora': agora.get(c, 0), 'antes': antes.get(c, 0),
+                    'dif': agora.get(c, 0) - antes.get(c, 0)} for c, nome in funil.CANAIS_TRAFEGO),
+                  key=lambda x: -x['dif'])
 
 
 def registrar(m, consultar):
@@ -300,10 +361,14 @@ def registrar(m, consultar):
                 pol = json.loads(dados['funil_politica'][0]['resultado'])
             except Exception:
                 pol = {}
+        trafego, tabela_trafego = montar_trafego(funil, dados)
         return m.render_template('admin_crescimento.html', d=dados, filtro=filtro, tipos=cfg.TIPOS_PAGINA,
                                  clusters=cfg.CLUSTERS, iscas=iscas.ISCAS, refs=funil.REFERENCIAS,
                                  ativacao=funil.ATIVACAO, politica=pol, base_legal=canal_direto.BASE_LEGAL,
-                                 amostra_min=funil.AMOSTRA_MIN)
+                                 amostra_min=funil.AMOSTRA_MIN, trafego=trafego, tabela_trafego=tabela_trafego,
+                                 ritmo=pol.get('ritmo') or funil.ritmo(False), canais_trafego=funil.CANAIS_TRAFEGO,
+                                 pesos=funil.PESOS_PLANO,
+                                 crescem=canais_que_crescem(funil, dados.get('trafego_semanal') or []))
 
     @app.route('/admin/crescimento/prospect', methods=['POST'])
     @m.admin_required

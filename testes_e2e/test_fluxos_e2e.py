@@ -103,9 +103,10 @@ def test_oferta_no_limite_abre_pagamento_sem_boleto(pagina, ambiente):
     faixa = pagina.locator('#faixa-plano')
     faixa.wait_for(state='visible', timeout=10000)
     assert 'pausou no limite' in faixa.inner_text()
-    faixa.locator('button').click()
+    # no momento de valor (cota cheia) a oferta abre sozinha, 1 vez por dia
+    # (prompt v2); a faixa continua com o botão para quem fechou a janela
     modal = pagina.locator('#overlay')
-    modal.wait_for(state='visible')
+    modal.wait_for(state='visible', timeout=10000)
     texto = modal.inner_text()
     assert 'PIX' in texto and 'Cartão' in texto and 'Boleto' not in texto
     assert pagina.erros == []

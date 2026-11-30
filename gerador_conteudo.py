@@ -167,20 +167,24 @@ def gerados_hoje(cur):
     return int(cur.fetchone()['n'])
 
 
-def quanto_gerar(cur):
-    por_dia = int(os.environ.get('CONTEUDO_PAGINAS_DIA', '80'))
+def quanto_gerar(cur, por_dia=None):
+    """Páginas a gerar hoje: o ritmo do funil (50/dia; 100 com o tráfego abaixo
+    da meta), ou CONTEUDO_PAGINAS_DIA se definido, sempre dentro do teto do mês."""
+    if os.environ.get('CONTEUDO_PAGINAS_DIA'):
+        por_dia = int(os.environ['CONTEUDO_PAGINAS_DIA'])
+    por_dia = int(por_dia or 80)
     teto = float(os.environ.get('CONTEUDO_ORCAMENTO_MES_USD', '60'))
     sobra_dia = max(0, por_dia - gerados_hoje(cur))
     sobra_mes = max(0, int((teto - gasto_do_mes(cur)) / CUSTO_ESTIMADO_PAGINA))
     return min(sobra_dia, sobra_mes)
 
 
-def enviar_lote(conn, client, contexto_de, limite=None, tipos=None):
+def enviar_lote(conn, client, contexto_de, limite=None, tipos=None, por_dia=None):
     """Monta e envia um lote com os próximos alvos pendentes. Devolve (id, n).
     tipos: só os liberados pelo funil (funil.politica_ondas), do estágio de
-    maior retorno para o menor (T1, depois T2, depois T3)."""
+    maior retorno para o menor (T1, depois T2, T3 completa o volume)."""
     cur = conn.cursor()
-    n = quanto_gerar(cur) if limite is None else limite
+    n = quanto_gerar(cur, por_dia) if limite is None else limite
     if n <= 0 or tipos == set():
         return None, 0
     ordem = "CASE tipo WHEN 'comparativo' THEN 1 WHEN 'setor' THEN 1 WHEN 'preco' THEN 1 WHEN 'glossario' THEN 3 " \

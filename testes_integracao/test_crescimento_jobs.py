@@ -108,7 +108,8 @@ def test_passada_sem_ia_prepara_dados_distribui_e_mede(monkeypatch):
     assert sql('SELECT COUNT(*) AS n FROM alvos_link')[0]['n'] >= 100
     assert sql("SELECT COUNT(*) AS n FROM pecas_offpage WHERE tipo = 'diretorio'")[0]['n'] >= 15
     canais = {r['canal'] for r in sql("SELECT canal FROM fila_distribuicao WHERE url = '/modelos/teste-distribuicao'")}
-    assert canais == {'linkedin', 'video'}
+    assert canais == {'linkedin', 'video', 'comunidade'}
+    assert sql("SELECT COUNT(*) AS n FROM fila_distribuicao WHERE url LIKE '/ferramentas/%%' AND canal = 'comunidade'")[0]['n'] >= 6
     texto = sql("SELECT texto, link_utm FROM fila_distribuicao WHERE canal = 'linkedin' AND url = '/modelos/teste-distribuicao'")[0]
     assert 'utm_source=linkedin' in texto['link_utm'] and texto['link_utm'] in texto['texto']
     assert sql("SELECT COUNT(*) AS n FROM linha_base")[0]['n'] >= 3
