@@ -334,6 +334,25 @@ def test_numero_de_exemplo_declarado_passa_e_estatistica_solta_nao():
     assert 'R$ 60.000' not in texto and '1.000' not in texto and 'R$ 300' not in texto
 
 
+def test_portao_sem_alarme_falso_de_minutos_micro_e_100_porcento():
+    # 30/11/2026: 87 páginas em revisão; boa parte era "15 minutos" lido como
+    # 15 milhões, "289 micro e pequenas" e "100% gratuita"
+    assert cm.numeros_suspeitos('Peça 15 minutos. Ligue em 5 min.', set()) == []
+    assert cm.numeros_suspeitos('256 médias convivem com 89 micro e pequenas', set()) == ['256']
+    assert cm.numeros_suspeitos('Existe ferramenta 100% gratuita? É 100% online.', set()) == []
+    assert cm.numeros_suspeitos('a base tem 5 mi de empresas e 3 milhões de sócios', set()) == ['5 mi', '3 milhões']
+    assert cm.numeros_suspeitos('100% dos clientes renovam', set()) == ['100%']
+
+
+def test_secao_que_se_declara_hipotetica_nao_pede_fonte():
+    corpo = ('<h2>Exemplo prático: quanto custa a lista à mão</h2><p>Os números abaixo são hipotéticos, só para '
+             'mostrar a conta.</p><p>São 300 leads e 3.000 minutos: 50 horas × R$ 31 = R$ 1.550.</p>'
+             '<h2>O que diz o mercado</h2><p>Segundo a pesquisa, 72% compram online.</p>')
+    texto = cm.texto_puro(cm.sem_exemplos(corpo))
+    assert cm.numeros_suspeitos(texto, set()) == ['72%']
+    assert 'R$ 1.550' not in texto and 'O que diz o mercado' in texto
+
+
 def test_satelite_e_pergunta_do_icp_nao_servico_em_cidade():
     import mapa_buscas as mb
     for q in ('técnicas de prospecção de software', 'como prospectar clientes para software',

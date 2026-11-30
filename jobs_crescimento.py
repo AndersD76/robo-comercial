@@ -666,8 +666,16 @@ def enviar_sitemap_gsc():
     if not cred:
         return 'sem credencial'
     from googleapiclient.discovery import build
+    from googleapiclient.errors import HttpError
     api = build('searchconsole', 'v1', credentials=cred, cache_discovery=False)
-    api.sitemaps().submit(siteUrl=prop, feedpath=cfg.SITE + '/sitemap.xml').execute()
+    try:
+        api.sitemaps().submit(siteUrl=prop, feedpath=cfg.SITE + '/sitemap.xml').execute()
+    except HttpError as e:
+        # leitura funciona com permissão "Restrito"; enviar sitemap pede
+        # "Completo". O Google relê o sitemap sozinho depois do 1º envio.
+        if getattr(e, 'status_code', None) == 403 or '403' in str(e)[:40]:
+            return 'sem permissão: dê "Completo" à conta de serviço no Search Console'
+        raise
     return 'enviado'
 
 

@@ -26,7 +26,15 @@
   select,input{background:#0d1526;color:#e2e8f0;border:1px solid rgba(255,255,255,.15);border-radius:7px;padding:4px 6px}
   a{color:#a5b4fc} .erro{color:#fca5a5} small{color:#94a3b8}
   details pre{white-space:pre-wrap;background:#0d1526;border-radius:8px;padding:10px;font-size:13px}
+  a.btn1{display:inline-block;background:#14532d;color:#fff;text-decoration:none;border-radius:7px;padding:3px 9px;font-size:13px;margin:0 4px 4px 0}
 </style>
+<script>
+// Copiar a mensagem pronta (LinkedIn não aceita texto pela URL)
+document.addEventListener('click', function(e){
+  var b = e.target.closest('button.copiar'); if(!b) return;
+  try { navigator.clipboard.writeText(b.dataset.t).then(function(){ b.textContent = 'Copiado'; }); } catch(_) {}
+});
+</script>
 </head>
 <body><main>
 {% macro tabela(linhas, colunas, vazio='Nada ainda.') %}
@@ -92,7 +100,9 @@
   <h2 id="contatar">Contatar agora (você envia; contato em até 5 min úteis converte mais)</h2>
   {% if d.contatar %}<div class="tab"><table><thead><tr><th>Quem</th><th>Motivo</th><th class="n">Prior.</th><th>Mensagem pronta</th><th></th></tr></thead><tbody>
   {% for r in d.contatar %}<tr><td>{{ r.empresa or '' }}<br><small>{{ r.email }}</small></td><td><small>{{ r.motivo }}</small></td><td class="n">{{ r.prioridade }}</td>
-    <td><details><summary>{{ r.assunto }}</summary><pre>{{ r.mensagem }}</pre></details></td>
+    <td><details><summary>{{ r.assunto }}</summary><pre>{{ r.mensagem }}</pre></details>
+      {% if r.link_email %}<a class="btn1" href="{{ r.link_email }}">Abrir e-mail pronto</a>{% endif %}
+      <button type="button" class="copiar" data-t="{{ r.mensagem }}">Copiar</button></td>
     <td><form class="inline" method="post" action="/admin/crescimento/contato"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="id" value="{{ r.id }}">
       <button class="ok" name="status" value="enviado">Enviei</button> <button name="status" value="respondeu">Respondeu</button> <button class="nao" name="status" value="descartado">Descartar</button></form></td></tr>{% endfor %}
   </tbody></table></div>{% else %}<p class="vazio">Ninguém na fila agora.</p>{% endif %}
@@ -103,13 +113,19 @@
   {% if d.prospects %}<div class="tab"><table><thead><tr><th>Empresa</th><th class="n">Encaixe</th><th>Toque</th><th>WhatsApp</th><th>E-mail</th><th>LinkedIn</th><th></th></tr></thead><tbody>
   {% for p in d.prospects %}<tr><td>{{ p.empresa }}<br><small>{{ p.cidade }}/{{ p.uf }} · {{ p.segmento }} · {{ p.email }}{% if p.telefone %} · {{ p.telefone }}{% endif %}{% if p.socio_nome %} · sócio: {{ p.socio_nome }}{% endif %}</small></td>
     <td class="n">{{ p.encaixe }}</td><td>{{ (p.passo or 0) + 1 }}º (D+{{ [0,2,5,10][p.passo or 0] }})</td>
-    <td><details><summary>ver</summary><pre>{{ p.msg_whatsapp }}</pre></details></td>
-    <td><details><summary>ver</summary><pre>{{ p.msg_email[0] }}
+    <td>{% if p.link_whatsapp %}<a class="btn1" href="{{ p.link_whatsapp }}" target="_blank" rel="noopener">WhatsApp</a>{% endif %}
+      <details><summary>ver</summary><pre>{{ p.msg_whatsapp }}</pre></details>
+      <button type="button" class="copiar" data-t="{{ p.msg_whatsapp }}">Copiar</button></td>
+    <td>{% if p.link_email %}<a class="btn1" href="{{ p.link_email }}">E-mail</a>{% endif %}
+      <details><summary>ver</summary><pre>{{ p.msg_email[0] }}
 
 {{ p.msg_email[1] }}</pre></details></td>
-    <td><details><summary>ver</summary><pre>{{ p.msg_linkedin }}</pre></details></td>
+    <td>{% if p.link_linkedin %}<a class="btn1" href="{{ p.link_linkedin }}" target="_blank" rel="noopener">Achar no LinkedIn</a>{% endif %}
+      <details><summary>ver</summary><pre>{{ p.msg_linkedin }}</pre></details>
+      <button type="button" class="copiar" data-t="{{ p.msg_linkedin }}">Copiar</button></td>
     <td><form class="inline" method="post" action="/admin/crescimento/prospect"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="id" value="{{ p.id }}">
-      <select name="status" onchange="this.form.submit()"><option value="">marcar…</option>{% for s in ['enviado','respondeu','demo','teste','pagante','descartado','optout'] %}<option value="{{ s }}">{{ s }}</option>{% endfor %}</select></form></td></tr>{% endfor %}
+      <button class="ok" name="status" value="enviado">Enviei</button>
+      <select name="status" onchange="this.form.submit()"><option value="">outro…</option>{% for s in ['respondeu','demo','teste','pagante','descartado','optout'] %}<option value="{{ s }}">{{ s }}</option>{% endfor %}</select></form></td></tr>{% endfor %}
   </tbody></table></div>{% else %}<p class="vazio">Nenhum toque devido hoje.</p>{% endif %}
 
   <h2 id="parcerias">Parcerias e indicação</h2>

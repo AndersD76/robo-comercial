@@ -112,6 +112,24 @@ def test_mensagens_do_canal_direto_tem_saida_utm_e_nao_inventam():
     assert alto > 80 > baixo
 
 
+def test_envio_em_um_clique_e_assinatura(monkeypatch):
+    texto = 'Olá! Aqui é [seu nome], do TurboVenda. Sair: https://x/descadastrar/p1.abc'
+    wa = cd.link_whatsapp('(54) 99999-1234', texto)
+    assert wa.startswith('https://wa.me/5554999991234?text=') and '%20' in wa
+    assert cd.link_whatsapp('5430001234', 'oi').startswith('https://wa.me/555430001234')      # fixo com DDD
+    assert cd.link_whatsapp('0800 123 4567', 'oi') is None and cd.link_whatsapp('', 'oi') is None
+    em = cd.link_email('compras@alfa.com.br', 'Assunto & teste', texto)
+    assert em.startswith('mailto:compras@alfa.com.br?subject=Assunto%20%26%20teste&body=')
+    assert cd.link_email('sem-arroba', 'a', 'b') is None
+    li = cd.link_linkedin({'socio_nome': 'MARIA SOUZA', 'empresa': 'Usinagem Alfa'})
+    assert '/search/results/people/' in li and 'Maria%20Souza' in li
+    monkeypatch.delenv('AUTOR_NOME', raising=False)
+    assert '[seu nome]' in cd.assinar(texto)
+    monkeypatch.setenv('AUTOR_NOME', 'Ana Lima')
+    msgs = cd.mensagens({'id': 1, 'empresa': 'Alfa', 'segmento': 'usinagem'}, 'Usinagem', 'Caxias do Sul', 's')
+    assert 'Aqui é Ana Lima' in msgs['whatsapp'][0] and '[seu nome]' not in msgs['email'][0][1]
+
+
 def test_estagio_e_prioridade_do_mapa():
     assert mapa_buscas.estagio('alternativa ao econodata') == 'T1'
     assert mapa_buscas.estagio('software de prospecção para indústria') == 'T1'

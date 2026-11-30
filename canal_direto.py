@@ -13,8 +13,9 @@ contato) e saída em 1 clique em toda mensagem.
 """
 import hashlib
 import hmac
+import os
 import re
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 BASE_LEGAL = ('Legítimo interesse (LGPD, art. 7º, IX e art. 10): oferta de serviço B2B ligado à atividade da empresa, '
               'com dados públicos do CNPJ (Receita Federal) restritos ao necessário; a primeira mensagem diz quem somos e '
@@ -126,6 +127,40 @@ def link(p, segmento_label):
     return f'{SITE}/ferramentas/diagnostico-de-prospeccao?{urlencode(q)}'
 
 
+def assinar(texto):
+    """[seu nome] vira AUTOR_NOME quando está definido (Railway)."""
+    nome = os.environ.get('AUTOR_NOME', '').strip()
+    return texto.replace('[seu nome]', nome) if nome else texto
+
+
+def link_whatsapp(telefone, texto):
+    """wa.me com a mensagem pronta (abre no celular ou no WhatsApp Web).
+    Só número brasileiro com DDD: 10 dígitos (fixo, pode ter WhatsApp
+    Business) ou 11 com 9 (celular)."""
+    d = re.sub(r'\D', '', telefone or '')
+    if d.startswith('55') and len(d) in (12, 13):
+        d = d[2:]
+    if len(d) == 11 and d[2] == '9' or len(d) == 10 and d[2] in '2345':
+        return f'https://wa.me/55{d}?text={quote(texto)}'
+    return None
+
+
+def link_email(email, assunto, corpo):
+    """mailto: abre o seu programa de e-mail com destinatário, assunto e texto."""
+    if not email or '@' not in email:
+        return None
+    return f'mailto:{quote(email.strip(), safe="@")}?subject={quote(assunto)}&body={quote(corpo)}'
+
+
+def link_linkedin(p):
+    """Busca do sócio (ou da empresa) no LinkedIn: o perfil certo é você que escolhe."""
+    quem = ' '.join(x for x in ((p.get('socio_nome') or '').title(), p.get('empresa') or '') if x).strip()
+    if not quem:
+        return None
+    tipo = 'people' if p.get('socio_nome') else 'companies'
+    return f'https://www.linkedin.com/search/results/{tipo}/?keywords={quote(quem)}'
+
+
 def mensagens(p, segmento_label, cidade, segredo):
     """Textos dos 4 toques (D+0, D+2, D+5, D+10) por canal. Curtos, honestos,
     com a isca como porta de entrada e a saída em 1 clique."""
@@ -138,7 +173,7 @@ def mensagens(p, segmento_label, cidade, segredo):
     rodape_email = (f'\n\nVi o contato da {emp} no cadastro público do CNPJ (Receita Federal). '
                     f'Se não quiser receber mais mensagens nossas, é só clicar: {sair}')
     rodape_curto = f'\n\n(Se preferir não receber mais, responda SAIR ou clique: {sair})'
-    return {
+    msgs = {
         'whatsapp': [
             f'{ola} Aqui é [seu nome], do TurboVenda. Ajudo empresas de {seg} em {cidade} a encontrar novos clientes '
             f'e fazer o primeiro contato sem montar lista na mão. Posso te mandar um diagnóstico grátis de 2 minutos '
@@ -176,6 +211,9 @@ def mensagens(p, segmento_label, cidade, segredo):
             f'{ola} Encerro por aqui. Se um dia quiser testar o robô, são 50 leads grátis. Abraço!',
         ],
     }
+    return {'whatsapp': [assinar(t) for t in msgs['whatsapp']],
+            'email': [(a, assinar(t)) for a, t in msgs['email']],
+            'linkedin': [assinar(t) for t in msgs['linkedin']]}
 
 
 def registrar_saida(cur, pid):

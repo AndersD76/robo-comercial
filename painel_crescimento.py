@@ -285,6 +285,15 @@ def registrar(m, consultar):
             p['msg_email'] = msgs['email'][i]
             p['msg_linkedin'] = msgs['linkedin'][i]
             p['cidade'] = cidade
+            # envio em 1 clique: abre o WhatsApp/e-mail com o texto pronto; você confere e envia
+            p['link_whatsapp'] = canal_direto.link_whatsapp(p.get('telefone'), p['msg_whatsapp'])
+            p['link_email'] = canal_direto.link_email(p.get('email'), *p['msg_email'])
+            p['link_linkedin'] = canal_direto.link_linkedin(p)
+        for r in dados.get('contatar') or []:
+            r['mensagem'] = canal_direto.assinar(r.get('mensagem') or '')
+            r['link_email'] = canal_direto.link_email(r.get('email'), r.get('assunto') or 'TurboVenda', r['mensagem'])
+        for r in dados.get('parcerias') or []:
+            r['mensagem'] = canal_direto.assinar(r.get('mensagem') or '')
         pol = {}
         if dados.get('funil_politica'):
             try:
@@ -371,7 +380,18 @@ def registrar(m, consultar):
     @app.route('/admin/crescimento/onda', methods=['POST'])
     @m.admin_required
     def admin_crescimento_onda():
-        return acao(lambda c: cm.publicar_onda(c, limite_total=int(request.form.get('limite') or 400)))
+        """Onda manual com a mesma política do funil da onda automática: o
+        botão não pode furar T2/T3 (antes publicaria as 7 mil programáticas)."""
+        import funil
+        import jobs_crescimento as jobs
+
+        def publicar(c):
+            pol = jobs.politica_atual(c)
+            teto = {t: pol['T2_limite_semana'] for t, e in funil.ESTAGIO_DO_TIPO.items()
+                    if e == 'T2' and pol.get('T2_limite_semana')}
+            return cm.publicar_onda(c, limite_total=int(request.form.get('limite') or 400),
+                                    tipos=funil.tipos_liberados(pol), teto_tipo=teto)
+        return acao(publicar)
 
     @app.route('/admin/crescimento/retomar', methods=['POST'])
     @m.admin_required

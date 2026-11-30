@@ -118,6 +118,29 @@ def test_ab_so_compara_exposicoes_sem_robo():
     assert linhas['a']['cliques'] == 1                                         # o clique antigo não conta
 
 
+def test_botao_de_onda_respeita_o_funil():
+    import conteudo_motor as cm
+    import crescimento as cfg
+    conn = A._conn()
+    try:
+        c = conn.cursor()
+        cfg.criar_tabelas(c)
+        for url, tipo in (('/comparar/teste-onda-a-vs-b', 'comparativo'), ('/empresas/teste-onda/cidade-rs', 'programatica')):
+            cm.salvar(c, url, {'tipo': tipo, 'cluster': 'ferramentas', 'consulta': url, 'titulo': 'T', 'h1': 'T',
+                               'resposta': 'R.', 'corpo': '<p>x</p>', 'status': 'aprovada'})
+        conn.commit()
+    finally:
+        conn.close()
+    cli = A.app.test_client()
+    with cli.session_transaction() as s:
+        s['admin_auth'] = True
+        s['_csrf'] = 'csrf-onda'
+    cli.post('/admin/crescimento/onda', data={'_csrf': 'csrf-onda', 'limite': '400'})
+    st = {r['url']: r['status'] for r in sql("SELECT url, status FROM conteudo_paginas WHERE url LIKE '%%teste-onda%%'")}
+    assert st['/comparar/teste-onda-a-vs-b'] == 'publicada'
+    assert st['/empresas/teste-onda/cidade-rs'] == 'aprovada'                  # T3 espera o funil
+
+
 def test_painel_mostra_o_funil_e_as_filas():
     feito = A._crescimento_passada(forcar={'funil', 'canal_direto'})
     assert 'funil' in feito
@@ -127,3 +150,4 @@ def test_painel_mostra_o_funil_e_as_filas():
     html = cli.get('/admin/crescimento').get_data(as_text=True)
     assert 'Funil de assinaturas' in html and 'Gargalo atual' in html
     assert 'Contatar agora' in html and 'Canal direto' in html and 'Legítimo interesse' in html
+    assert 'https://wa.me/55' in html and 'mailto:' in html and 'linkedin.com/search' in html   # envio em 1 clique

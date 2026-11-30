@@ -154,8 +154,12 @@ def dividir_no_meio(html):
 # ---------------------------------------------------------------------------
 # Números: o que não veio dos dados entregues vai para revisão
 # ---------------------------------------------------------------------------
-_RE_NUM = re.compile(r'(R\$\s*)?(\d{1,3}(?:\.\d{3})+|\d+(?:,\d+)?)(\s*%|\s*(?:mil|mi|milh[õo]es|bilh[õo]es))?',
+# sufixo só como palavra inteira: "15 minutos" e "289 micro e pequenas" não são milhões
+_RE_NUM = re.compile(r'(R\$\s*)?(\d{1,3}(?:\.\d{3})+|\d+(?:,\d+)?)(\s*%|\s*(?:mil|mi|milh[õo]es|bilh[õo]es)\b)?',
                      re.I)
+# "100% gratuita", "100% online": expressão, não estatística
+_RE_EXPRESSAO_100 = re.compile(r'\s*(gratuit|gr[áa]tis|online|on-line|digital|brasileir|nacional|autom[áa]tic|remot|'
+                               r'em nuvem|na nuvem|web|personalizad)', re.I)
 
 
 def _normal(num):
@@ -194,6 +198,8 @@ def numeros_suspeitos(texto, permitidos):
         ano = 1990 <= valor <= 2030 and n.isdigit() and not dinheiro and not sufixo
         if ano:
             continue
+        if bruto == '100%' and _RE_EXPRESSAO_100.match(texto, m.end()):
+            continue
         pede_fonte = dinheiro or sufixo or valor >= 100
         if pede_fonte and n not in permitidos and n.split('.')[0] not in permitidos:
             suspeitos.append(bruto)
@@ -211,11 +217,19 @@ _RE_EXEMPLO = re.compile(r'<(p|li|tr|blockquote)>(?:(?!</\1>).)*?(exemplo hipot[
                          r'(?:(?!</\1>).)*?</\1>', re.S | re.I)
 
 
+_RE_SECAO = re.compile(r'(?=<h[23][\s>])', re.I)
+_RE_DECLARA = re.compile(r'hipot[ée]tic|ilustrativ', re.I)
+
+
 def sem_exemplos(html):
     """Tira o que se declara hipotético (modelo em <pre>, parágrafo que começa
-    com "Exemplo hipotético", "imagine", "suponha"): número de exemplo não é
-    fato. Número solto fora disso continua pedindo fonte."""
-    return _RE_EXEMPLO.sub(' ', re.sub(r'<pre>.*?</pre>', ' ', html or '', flags=re.S))
+    com "Exemplo hipotético", "imagine", "suponha", e a seção h2/h3 que logo
+    no começo avisa "os números abaixo são hipotéticos/ilustrativos"): número
+    de exemplo não é fato. Número solto fora disso continua pedindo fonte."""
+    html = re.sub(r'<pre>.*?</pre>', ' ', html or '', flags=re.S)
+    partes = [p for p in _RE_SECAO.split(html)
+              if not (re.match(r'<h[23][\s>]', p, re.I) and _RE_DECLARA.search(texto_puro(p)[:400]))]
+    return _RE_EXEMPLO.sub(' ', ''.join(partes))
 
 
 def fonte_oficial(fontes):
