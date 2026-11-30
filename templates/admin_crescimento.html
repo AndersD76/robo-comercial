@@ -115,7 +115,9 @@ document.addEventListener('click', function(e){
   {% if d.trafego_semanal %}<div class="tab"><table><thead><tr><th>Semana de</th><th class="n">Total</th>{% for c, nome in canais_trafego %}<th class="n">{{ nome }}</th>{% endfor %}<th>Origem</th></tr></thead><tbody>
   {% for s in d.trafego_semanal %}<tr><td>{{ s.semana.strftime('%d/%m') }}</td><td class="n">{{ s.total }}</td>{% for c, nome in canais_trafego %}<td class="n">{{ s[c] }}</td>{% endfor %}
     <td><small>{{ 'medido' if s.medido else 'estimativa (entradas humanas em página do ICP)' }}</small></td></tr>{% endfor %}
-  </tbody></table></div>{% else %}<p class="vazio">Sem dado ainda.</p>{% endif %}
+  </tbody></table></div>
+  <p class="sub">Antes de 16/11/2026 a estimativa inclui robô com referrer do Google (o filtro de robôs melhorou entre 09 e 16/11): as semanas antigas parecem maiores. Para a tendência da busca, compare com os cliques do Search Console (seção SEO), que ficaram estáveis em ~350/semana.</p>
+  {% else %}<p class="vazio">Sem dado ainda.</p>{% endif %}
   {% if crescem %}<p class="sub"><b>Canais que mais crescem</b> (última semana completa × anterior): {% for x in crescem[:3] %}{{ x.nome }} {{ '%+d'|format(x.dif) }} ({{ x.antes }} → {{ x.agora }}){% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
   <h3>Páginas que mais trazem visitante qualificado (28 dias)</h3>
   {{ tabela(d.trafego_paginas, [('pagina','Página de entrada'),('#n','Visitantes')], 'Sem dado ainda.') }}
