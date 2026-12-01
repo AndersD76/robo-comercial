@@ -46,7 +46,7 @@ document.addEventListener('click', function(e){
 {% endmacro %}
   <p><a href="/admin/dashboard">← Admin</a> · <a href="/admin/organico">Orgânico</a> · <a href="/admin/receita">Receita</a> · <a href="/admin/trafego">Tráfego</a></p>
   <h1>Crescimento orgânico</h1>
-  <p class="sub">Conteúdo, iscas, SEO, IA e conversão. Últimos 28 dias, salvo indicação. Resumo semanal por e-mail às segundas, 8h30.</p>
+  <p class="sub">Conteúdo, iscas, SEO, IA e conversão. Últimos 28 dias, salvo indicação. Nada sai por e-mail: o que pede ação está em "Suas tarefas".</p>
   <form method="get" class="sub">
     <select name="tipo"><option value="">Todos os tipos</option>{% for k, t in tipos.items() %}<option value="{{ k }}" {% if filtro.tipo == k %}selected{% endif %}>{{ t.nome }}</option>{% endfor %}</select>
     <select name="cluster"><option value="">Todos os clusters</option>{% for k, c in clusters.items() %}<option value="{{ k }}" {% if filtro.cluster == k %}selected{% endif %}>{{ c.nome }}</option>{% endfor %}</select>
