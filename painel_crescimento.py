@@ -19,6 +19,39 @@ _IA_REF = r"chatgpt|openai|perplexity|copilot|gemini|claude\.ai"
 _BUSCA_REF = r"(^|\.)(google|bing|duckduckgo)\."
 
 
+# Tarefas do dono: no máximo 3, cada uma com menos de 10 minutos e o passo a
+# passo de clique. Ficam no topo do painel, que o Prospecta mostra na aba
+# Crescimento. Trocar a lista quando forem feitas (01/12/2026).
+TAREFAS_DONO = [
+    {'titulo': 'Testar a compra de verdade: pagar R$ 48,50 e pedir a devolução',
+     'minutos': 7, 'ancora': '',
+     'por_que': 'Ninguém nunca pagou no TurboVenda: este teste confere Pix, liberação do plano e devolução '
+                'com dinheiro real, que o ambiente de teste do Mercado Pago não cobre.',
+     'passos': ['Abra uma janela anônima em turbovenda.com.br/cadastro e crie uma conta com um e-mail que '
+                'nunca foi usado no TurboVenda.',
+                'No painel, clique em "Assinar: 1º mês pela metade" e depois em "Pagar R$ 48,50 com Pix".',
+                'Pague o Pix pelo app do banco. A tela muda sozinha para "Pagamento confirmado".',
+                'Volte ao painel: aparece a faixa verde "Garantia de 7 dias". Clique em "Pedir devolução" e confirme.',
+                'Confira no app do banco que os R$ 48,50 voltaram (Pix devolvido na hora).']},
+    {'titulo': 'Mandar 10 mensagens do canal direto (1 clique cada)',
+     'minutos': 8, 'ancora': '#canal',
+     'por_que': '500 empresas com mensagem pronta e nenhum envio até hoje. Prospecção para quem nunca se '
+                'cadastrou é manual por regra: o app prepara e você envia.',
+     'passos': ['Desça até "Canal direto: prospects de hoje".',
+                'Na 1ª linha, clique em "WhatsApp" (ou "E-mail"): abre com a mensagem pronta.',
+                'Confira, envie e volte. Clique em "Enviei".',
+                'Repita até 10 envios.']},
+    {'titulo': 'Publicar 3 posts prontos no LinkedIn',
+     'minutos': 6, 'ancora': '#distribuicao',
+     'por_que': '251 posts prontos, com link rastreado, e nenhum publicado. Cada post leva gente para uma '
+                'página do site com o botão de teste grátis.',
+     'passos': ['Desça até "Fila de distribuição".',
+                'Na 1ª linha com canal "linkedin", clique em "ver" e copie o texto com o link.',
+                'No LinkedIn, clique em "Começar publicação", cole e publique.',
+                'Volte e mude o status da linha para "publicado". Repita mais 2 vezes.']},
+]
+
+
 def caminho(url):
     return (url or '').replace(cfg.SITE, '').split('?')[0].split('#')[0] or '/'
 
@@ -367,7 +400,7 @@ def registrar(m, consultar):
                                  ativacao=funil.ATIVACAO, politica=pol, base_legal=canal_direto.BASE_LEGAL,
                                  amostra_min=funil.AMOSTRA_MIN, trafego=trafego, tabela_trafego=tabela_trafego,
                                  ritmo=pol.get('ritmo') or funil.ritmo(False), canais_trafego=funil.CANAIS_TRAFEGO,
-                                 pesos=funil.PESOS_PLANO,
+                                 pesos=funil.PESOS_PLANO, tarefas=TAREFAS_DONO,
                                  crescem=canais_que_crescem(funil, dados.get('trafego_semanal') or []))
 
     @app.route('/admin/crescimento/prospect', methods=['POST'])

@@ -266,6 +266,27 @@ MUDANCAS_ETAPA4 = [
      'v2b:ritmo'),
     ('canal', 'Canal direto e "contatar agora" com envio em 1 clique (WhatsApp/e-mail com a mensagem pronta)',
      'cada mensagem levava minutos para copiar e colar; ninguém enviou nenhuma', 'toques enviados por dia', 'v2b:1clique'),
+    # 01/12/2026 (prompt "só ação"): 85 testes, 68 vencidos em 30 dias, 0 pagamentos desde sempre.
+    # Comparar 14 dias antes × depois; sem vitória com menos de 100 casos.
+    ('oferta', '1º mês pela metade para quem nunca pagou (Starter R$ 48,50; Pro R$ 148,50), no painel, '
+     'na tela de pagamento, nos e-mails e em /precos',
+     'ninguém chegou a iniciar um pagamento de R$ 97; preço de entrada menor destrava a 1ª compra',
+     'checkout_started e payment_succeeded por teste vencido', 'v3:oferta50'),
+    ('oferta', 'Link de pagamento em 1 clique sem login (/pagar/<token>): Pix na hora e cartão pelo checkout do MP; '
+     'tela de teste vencido virou a tela de pagamento com os leads salvos à mostra',
+     'do e-mail ao Pix eram login + painel + modal no Pro de R$ 297; 1 paywall_viewed em 30 dias',
+     'paywall_viewed → checkout_started → payment_succeeded', 'v3:pagar1clique'),
+    ('oferta', 'Garantia de 7 dias na 1ª compra, devolvida pelo próprio app (botão no painel)',
+     'risco percebido de pagar empresa desconhecida', 'payment_succeeded e refund_requested', 'v3:garantia'),
+    ('ativacao', 'Reativação automática de testes vencidos com leads salvos: e-mails 5 e 20 dias depois, '
+     'com a oferta e o link de pagamento; nenhum e-mail pede resposta',
+     '68 testes vencidos em 30 dias só recebiam 1 aviso (até 3 dias depois)', 'payment_succeeded de vencidos',
+     'v3:reativa'),
+    ('canal', 'Indique e ganhe: 30 dias para quem indicou quando o indicado paga e passa da garantia',
+     'o link de indicação existia sem prêmio; 0 indicações', 'referral_signup e referral_rewarded', 'v3:indica'),
+    ('trafego', 'Teto do sitemap pSEO de 10 mil para 15 mil páginas de cidade (as de 15+ empresas saem do noindex)',
+     '22.498 combinações com 15+ empresas; só 10 mil indexáveis por uma trava antiga de lançamento',
+     'impressões e cliques do Search Console em /empresas', 'v3:pseo15k'),
 ]
 
 

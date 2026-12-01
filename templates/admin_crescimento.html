@@ -65,6 +65,12 @@ document.addEventListener('click', function(e){
   {%- if ref %} <small>· ref. {{ '%.0f'|format(ref[0] * 100) }}–{{ '%.0f'|format(ref[1] * 100) }}%</small>{% endif -%}
   {%- else -%}—{%- endif -%}
 {%- endmacro %}
+  {% if tarefas %}<h2 id="tarefas">Suas tarefas (menos de 10 minutos cada)</h2>
+  <div class="cards">{% for t in tarefas %}<div class="card"><span>{{ loop.index }} · {{ t.minutos }} min</span>
+    <b style="font-size:1rem;margin:4px 0 6px">{{ t.titulo }}</b><small>{{ t.por_que }}</small>
+    <ol style="margin:8px 0 0;padding-left:18px;font-size:13.5px;color:#cbd5e1">{% for p in t.passos %}<li>{{ p }}</li>{% endfor %}</ol>
+    {% if t.ancora %}<a class="btn1" style="margin-top:8px" href="{{ t.ancora }}">Ir para a seção</a>{% endif %}</div>{% endfor %}</div>{% endif %}
+
   <h2 id="funil">Funil de assinaturas</h2>
   {% set f30 = (d.funil or {}).get(30, []) %}
   {% set tot = f30[0] if f30 else none %}
