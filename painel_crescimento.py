@@ -6,7 +6,7 @@ exemplo), o painel mostra as outras.
 """
 import json
 
-from flask import redirect, request
+from flask import jsonify, redirect, request
 
 import crescimento as cfg
 import conteudo_motor as cm
@@ -379,7 +379,7 @@ def registrar(m, consultar):
         if status == 'optout':
             return acao(lambda c: canal_direto.registrar_saida(c, pid))
         if status not in ('enviado', 'respondeu', 'demo', 'teste', 'pagante', 'descartado'):
-            return redirect('/admin/crescimento#canal')
+            return voltar('/admin/crescimento#canal')
         return acao(lambda c: canal_direto.avancar(c, pid, status))
 
     @app.route('/admin/crescimento/contato', methods=['POST'])
@@ -387,7 +387,7 @@ def registrar(m, consultar):
     def admin_crescimento_contato():
         status = request.form.get('status', '')
         if status not in ('enviado', 'respondeu', 'descartado', 'pendente'):
-            return redirect('/admin/crescimento#contatar')
+            return voltar('/admin/crescimento#contatar')
         return acao(lambda c: c.execute("""UPDATE contatos_humanos SET status = %s,
                                            contatado_em = CASE WHEN %s = 'enviado' THEN now() ELSE contatado_em END
                                            WHERE id = %s""", (status, status, int(request.form.get('id') or 0))))
@@ -397,15 +397,24 @@ def registrar(m, consultar):
     def admin_crescimento_parceria():
         status = request.form.get('status', '')
         if status not in ('novo', 'contatado', 'respondeu', 'fechado', 'descartado'):
-            return redirect('/admin/crescimento#parcerias')
+            return voltar('/admin/crescimento#parcerias')
         return acao(lambda c: c.execute('UPDATE parcerias SET status = %s, atualizado_em = now() WHERE id = %s',
                                         (status, int(request.form.get('id') or 0))))
+
+    def voltar(destino):
+        """Pedido inválido: o Prospecta (chave de serviço) recebe JSON; o navegador, o painel."""
+        if m._servico_ok():
+            return jsonify({'ok': False, 'error': 'pedido inválido'}), 400
+        return redirect(destino)
 
     def acao(fn):
         def gravar(c):
             fn(c)
             c.connection.commit()
-        consultar(gravar)
+            return True
+        gravou = consultar(gravar, False)
+        if m._servico_ok():   # o Prospecta mostra se gravou ou não
+            return jsonify({'ok': bool(gravou)}), (200 if gravou else 503)
         return redirect(request.referrer or '/admin/crescimento')
 
     @app.route('/admin/crescimento/pagina', methods=['POST'])
@@ -414,7 +423,7 @@ def registrar(m, consultar):
         url, op = request.form.get('url', ''), request.form.get('op', '')
         novo = {'aprovar': 'aprovada', 'recusar': 'recusada', 'despublicar': 'pausada', 'publicar': 'publicada'}.get(op)
         if not novo or not url.startswith('/'):
-            return redirect('/admin/crescimento')
+            return voltar('/admin/crescimento')
 
         def f(c):
             if novo == 'publicada':
@@ -470,7 +479,7 @@ def registrar(m, consultar):
     def admin_crescimento_alvo():
         status = request.form.get('status', '')
         if status not in ('novo', 'contatado', 'respondeu', 'conseguido', 'recusado', 'descartado'):
-            return redirect('/admin/crescimento#links')
+            return voltar('/admin/crescimento#links')
         return acao(lambda c: c.execute('UPDATE alvos_link SET status = %s, atualizado_em = now() WHERE id = %s',
                                         (status, int(request.form.get('id') or 0))))
 
@@ -479,6 +488,6 @@ def registrar(m, consultar):
     def admin_crescimento_distribuicao():
         status = request.form.get('status', '')
         if status not in ('rascunho', 'aprovado', 'publicado', 'descartado'):
-            return redirect('/admin/crescimento#distribuicao')
+            return voltar('/admin/crescimento#distribuicao')
         return acao(lambda c: c.execute('UPDATE fila_distribuicao SET status = %s WHERE id = %s',
                                         (status, int(request.form.get('id') or 0))))

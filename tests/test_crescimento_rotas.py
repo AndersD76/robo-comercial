@@ -193,3 +193,28 @@ def test_painel_so_para_admin(client):
     assert r.status_code in (302, 401, 403)
     r = client.post('/admin/crescimento/onda', data={'limite': '10'})
     assert r.status_code in (302, 401, 403)
+
+
+def test_painel_com_chave_de_servico_do_prospecta(client, monkeypatch):
+    """01/12/2026: o Prospecta abre o painel com X-Admin-Key = ADMIN_API_KEY.
+    A chave só vale no /admin/crescimento; ação volta JSON (sem CSRF de formulário)."""
+    import painel_crescimento as pc
+    chave = 'k' * 40
+    monkeypatch.setenv('ADMIN_API_KEY', chave)
+    gravou = []
+    monkeypatch.setattr(pc, 'dados_painel', lambda c, f: {})
+    h = {'X-Admin-Key': chave}
+    assert client.post('/admin/crescimento/contato', data={'id': '7', 'status': 'xyz'}, headers=h).status_code == 400
+    # chave errada, curta ou fora do /admin/crescimento: nada feito
+    assert client.post('/admin/crescimento/contato', data={'id': '7', 'status': 'enviado'},
+                       headers={'X-Admin-Key': 'k' * 39}).status_code in (302, 403)
+    assert client.get('/admin/receita', headers=h).status_code in (302, 401, 403)
+    assert client.get('/admin/dashboard', headers=h).status_code in (302, 401, 403)
+    monkeypatch.setenv('ADMIN_API_KEY', 'curta')
+    assert client.get('/admin/crescimento', headers={'X-Admin-Key': 'curta'}).status_code in (302, 401, 403)
+    assert not gravou
+    monkeypatch.setenv('ADMIN_API_KEY', chave)
+    r = client.get('/admin/crescimento', headers=h)
+    assert r.status_code == 200 and 'Contatar agora' in r.get_data(as_text=True)
+    r = client.post('/admin/crescimento/contato', data={'id': '7', 'status': 'enviado'}, headers=h)
+    assert r.status_code == 503 and r.get_json() == {'ok': False}   # sem banco: diz que não gravou

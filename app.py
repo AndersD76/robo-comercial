@@ -229,9 +229,20 @@ def _igual(a, b):
     return _hmac.compare_digest(str(a or '').encode('utf-8'), str(b or '').encode('utf-8'))
 
 
+def _servico_ok():
+    """Chave de serviço do Prospecta (painel de crescimento dentro dele, 01/12/2026):
+    cabeçalho X-Admin-Key = ADMIN_API_KEY (32+ caracteres), só no /admin/crescimento.
+    Cabeçalho próprio não sai de outro site sem CORS, então dispensa o CSRF."""
+    chave = os.environ.get('ADMIN_API_KEY', '').strip()
+    return (len(chave) >= 32 and request.path.startswith('/admin/crescimento')
+            and _igual(request.headers.get('X-Admin-Key', ''), chave))
+
+
 def _check_csrf():
     """Valida CSRF em forms HTML (POST sem JSON content-type)."""
     if request.method not in ('POST', 'PUT', 'DELETE'):
+        return
+    if _servico_ok():
         return
     if request.content_type and 'json' in request.content_type:
         return
@@ -10301,7 +10312,7 @@ def api_meu_plano():
 def admin_required(f):
     @wraps(f)
     def decorated(*args, **kwargs):
-        if not session.get('admin_auth'):
+        if not session.get('admin_auth') and not _servico_ok():
             if request.path.startswith('/admin/api/'):
                 return jsonify({'error': 'unauthorized'}), 401
             return redirect(url_for('admin_login'))
