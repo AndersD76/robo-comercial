@@ -10,11 +10,13 @@ ALTERNATIVAS = [
     {
         'slug': 'econodata',
         'nome': 'Econodata',
-        'titulo': 'Alternativa ao Econodata para prospecção B2B | TurboVenda',
+        # Quem chega busca "econodata", "quanto custa econodata", "econodata gratuito"
+        # (Search Console, nov/2026): o título responde isso antes de oferecer a alternativa
+        'titulo': 'Econodata: preço, plano grátis e alternativa (comparação 2026)',
         'h1': 'Alternativa ao Econodata: compare com o TurboVenda',
         'desc': (
-            'Econodata ou TurboVenda? Compare base de empresas, recursos, CRM e '
-            'preço, veja quando cada um é a melhor escolha e teste grátis com 50 leads.'
+            'Quanto custa o Econodata, o que o plano grátis inclui e quando vale uma '
+            'alternativa com preço público (R$ 97/mês). Comparação com fontes oficiais.'
         ),
         'keywords': (
             'alternativa ao Econodata, Econodata vale a pena, Econodata preço, '
