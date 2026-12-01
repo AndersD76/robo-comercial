@@ -41,6 +41,7 @@ except ImportError:
 
 from validacao_contato import email_valido, limpar_contatos
 import emails_funil
+import oferta as _oferta
 import contas as _contas
 from pseo_data import (CNAE_B2B, CNAE_POR_CODIGO, CNAE_POR_SLUG,
                        PORTE_LABELS, UF_NOMES, cnae_formatado, do_uf,
@@ -4675,9 +4676,74 @@ def privacidade():
     return render_template('privacidade.html', ga_id=GA_MEASUREMENT_ID)
 
 
+_DDL_AVALIACOES = ("""CREATE TABLE IF NOT EXISTS public.avaliacoes (
+    user_id BIGINT PRIMARY KEY, nota SMALLINT NOT NULL CHECK (nota BETWEEN 1 AND 5),
+    texto TEXT, autoriza BOOLEAN NOT NULL DEFAULT FALSE,
+    criado_em TIMESTAMP DEFAULT NOW(), atualizado_em TIMESTAMP DEFAULT NOW())""")
+_MESES_CURTOS = ('jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez')
+
+
+def _avaliacoes_publicas(limite=6):
+    """Só as reais, enviadas no app, com autorização marcada, nota 4+ e texto.
+    Sem nome nem empresa (LGPD): mostra o mês em que a pessoa virou cliente."""
+    if not DATABASE_URL:
+        return []
+    try:
+        conn = _conn()
+        try:
+            c = conn.cursor()
+            c.execute("""SELECT a.nota, a.texto, u.criado_em FROM public.avaliacoes a
+                         JOIN users u ON u.id = a.user_id AND u.ativo
+                         WHERE a.autoriza AND a.nota >= 4 AND length(COALESCE(a.texto, '')) >= 20
+                         ORDER BY a.nota DESC, a.atualizado_em DESC LIMIT %s""", (limite,))
+            return [{'nota': int(r['nota']), 'texto': r['texto'].strip(),
+                     'mes': (f"desde {_MESES_CURTOS[r['criado_em'].month - 1]}/{r['criado_em'].year}"
+                             if r['criado_em'] else '')} for r in c.fetchall()]
+        finally:
+            conn.close()
+    except Exception:
+        return []
+
+
 @app.route('/precos')
 def precos():
-    return render_template('precos.html', ga_id=GA_MEASUREMENT_ID)
+    return render_template('precos.html', ga_id=GA_MEASUREMENT_ID, avaliacoes=_avaliacoes_publicas())
+
+
+@app.route('/avaliar', methods=['GET', 'POST'])
+@login_required
+def avaliar():
+    """Avaliação dentro do app (nota, frase e autorização para publicar)."""
+    uid = session['user_id']
+    salvo = False
+    erro = ''
+    if request.method == 'POST':
+        try:
+            nota = int(request.form.get('nota') or 0)
+        except ValueError:
+            nota = 0
+        texto = ' '.join((request.form.get('texto') or '').split())[:400]
+        autoriza = request.form.get('autoriza') == '1'
+        if not 1 <= nota <= 5:
+            erro = 'Escolha uma nota de 1 a 5.'
+        else:
+            conn = _conn()
+            try:
+                c = conn.cursor()
+                c.execute(_DDL_AVALIACOES)
+                c.execute("""INSERT INTO public.avaliacoes (user_id, nota, texto, autoriza)
+                             VALUES (%s, %s, %s, %s)
+                             ON CONFLICT (user_id) DO UPDATE SET nota = EXCLUDED.nota, texto = EXCLUDED.texto,
+                                 autoriza = EXCLUDED.autoriza, atualizado_em = NOW()""",
+                          (uid, nota, texto or None, autoriza))
+                conn.commit()
+            finally:
+                conn.close()
+            _evento('review_submitted', uid, nota=nota, autoriza=autoriza)
+            salvo = True
+    indicacao = f"{APP_URL}/?indica={_codigo_indicacao(uid)}"
+    return render_template('avaliar.html', salvo=salvo, erro=erro, indicacao=indicacao,
+                           premio_dias=_oferta.PREMIO_INDICACAO_DIAS)
 
 
 @app.route('/trial-expirado')
@@ -4696,10 +4762,12 @@ def trial_expirado():
             expira = datetime.fromisoformat(expira)
         if expira >= datetime.now():
             return redirect(url_for('dashboard'))
+    # O que a pessoa já tem fica à vista (só nome e cidade dos leads, contato
+    # trancado) com o pagamento ali mesmo: Pix na hora ou cartão
     schema = user.get('schema_name') or f'emp_{user["id"]}'
-    stats = get_stats(schema)
-    return render_template('trial_expirado.html', user=user, stats=stats,
-                           ga_id=GA_MEASUREMENT_ID)
+    return _tela_pagar(user, request.args.get('plano', 'starter'),
+                       _oferta.token_pagar(app.secret_key, user['id']), 'teste_vencido',
+                       expirado=True, amostra=_amostra_leads(schema))
 
 
 @app.route('/dashboard')
@@ -9872,9 +9940,13 @@ def _mp_aplicar(pay, uid_esperado=None):
                      VALUES (%s,%s,%s,%s,%s)
                      ON CONFLICT (mp_payment_id) DO UPDATE SET status = EXCLUDED.status""",
                   (uid, str(pay.get('id')), status, valor, plano))
-        ativou = False
-        if (status == 'approved' and plano in MP_PLANOS
-                and valor >= MP_PLANOS[plano]['valor'] - 0.01):
+        ativou, minimo = False, None
+        if status == 'approved' and plano in MP_PLANOS:
+            # 1º mês pela metade (oferta.py) só vale para quem nunca teve um plano liberado
+            c.execute("""SELECT 1 AS x FROM pagamentos WHERE user_id = %s AND aplicado_em IS NOT NULL
+                         AND mp_payment_id <> %s LIMIT 1""", (uid, str(pay.get('id'))))
+            minimo = _oferta.valor_minimo(MP_PLANOS[plano]['valor'], pay.get('metadata'), bool(c.fetchone()))
+        if minimo is not None and valor >= minimo:
             c.execute("UPDATE pagamentos SET aplicado_em = NOW() WHERE mp_payment_id = %s "
                       "AND aplicado_em IS NULL RETURNING id", (str(pay.get('id')),))
             if c.fetchone():
@@ -9932,11 +10004,325 @@ def _mp_conciliar_loop():
             _mp_conciliar()
         except Exception:
             logger.exception('MP: conciliação falhou')
+        try:
+            _premiar_indicacoes()
+        except Exception:
+            logger.exception('indicação: prêmio falhou')
         time.sleep(600)
 
 
 if DATABASE_URL and MP_ACCESS_TOKEN and os.environ.get('RAILWAY_ENVIRONMENT_ID'):
     threading.Thread(target=_mp_conciliar_loop, daemon=True).start()
+
+
+def _ja_pagou(uid):
+    """Algum plano já foi liberado por pagamento para esta conta?"""
+    conn = _conn()
+    try:
+        c = conn.cursor()
+        c.execute('SELECT 1 AS x FROM pagamentos WHERE user_id = %s AND aplicado_em IS NOT NULL LIMIT 1', (uid,))
+        return bool(c.fetchone())
+    finally:
+        conn.close()
+
+
+def _preco_para(uid, plano_id):
+    """(valor cobrado agora, é a oferta do 1º mês?). Definido só no servidor."""
+    primeira = not _ja_pagou(uid)
+    return _oferta.preco(MP_PLANOS[plano_id]['valor'], primeira), primeira
+
+
+def _mp_metadata(uid, plano_id, primeira, origem=''):
+    meta = {'user_id': uid, 'plano': plano_id, 'origem': (origem or '')[:40]}
+    if primeira:
+        meta['oferta'] = _oferta.CODIGO_OFERTA
+    return meta
+
+
+def _mp_criar_pix(user, plano_id, origem=''):
+    """Cria o Pix no Mercado Pago com o preço do servidor → (http, corpo)."""
+    import requests as http
+    valor, primeira = _preco_para(user['id'], plano_id)
+    _evento('checkout_started', user['id'], plano=plano_id, metodo='pix', origem=origem, valor=valor)
+    r = http.post(
+        'https://api.mercadopago.com/v1/payments',
+        headers={
+            'Authorization': f'Bearer {MP_ACCESS_TOKEN}',
+            'Content-Type': 'application/json',
+            # Chave única por tentativa: a fixa por cliente+plano fazia o MP
+            # devolver a cobrança anterior (já vencida) na 2ª tentativa
+            'X-Idempotency-Key': f"pix_{user['id']}_{plano_id}_{secrets.token_hex(8)}",
+        },
+        json={
+            'transaction_amount': valor,
+            'description': MP_PLANOS[plano_id]['nome'] + (' (1º mês)' if primeira else ''),
+            'payment_method_id': 'pix',
+            'payer': {'email': user['email']},
+            'external_reference': f"user_{user['id']}_{plano_id}",
+            'notification_url': f'{_MP_BASE}/webhook/mercadopago',
+            'metadata': _mp_metadata(user['id'], plano_id, primeira, origem),
+        }, timeout=15)
+    pay = r.json()
+    if r.status_code in (200, 201):
+        try:
+            _mp_aplicar(pay, user['id'])
+        except Exception:
+            logger.exception('Erro ao registrar pagamento PIX')
+        dados = (pay.get('point_of_interaction') or {}).get('transaction_data') or {}
+        return 200, {'ok': True, 'qr_code': dados.get('qr_code'), 'qr_code_base64': dados.get('qr_code_base64'),
+                     'payment_id': pay.get('id'), 'valor': valor}
+    return 400, {'error': pay.get('message', str(pay.get('cause', 'Erro')))}
+
+
+def _mp_criar_preferencia(user, plano_id, voltar, origem=''):
+    """Checkout do Mercado Pago (cartão, Pix ou saldo) com o preço do servidor
+    → (http, corpo com init_point). `voltar` é a URL de volta sem a barra final."""
+    import requests as http
+    valor, primeira = _preco_para(user['id'], plano_id)
+    _evento('checkout_started', user['id'], plano=plano_id, metodo='checkout_mp', origem=origem, valor=valor)
+    pref = {
+        'items': [{'title': MP_PLANOS[plano_id]['nome'] + (' (1º mês)' if primeira else ''),
+                   'quantity': 1, 'unit_price': valor, 'currency_id': 'BRL'}],
+        'payer': {'email': user['email']},
+        'back_urls': {k: voltar.replace('{r}', v) for k, v in
+                      (('success', 'sucesso'), ('failure', 'falha'), ('pending', 'pendente'))},
+        'auto_return': 'approved',
+        'notification_url': f'{_MP_BASE}/webhook/mercadopago',
+        'external_reference': f"user_{user['id']}_{plano_id}",
+        'metadata': _mp_metadata(user['id'], plano_id, primeira, origem),
+    }
+    r = http.post('https://api.mercadopago.com/checkout/preferences',
+                  headers={'Authorization': f'Bearer {MP_ACCESS_TOKEN}', 'Content-Type': 'application/json'},
+                  json=pref, timeout=15)
+    resp = r.json()
+    if r.status_code in (200, 201):
+        return 200, {'ok': True, 'init_point': resp.get('init_point'),
+                     'sandbox_init_point': resp.get('sandbox_init_point')}
+    return 400, {'error': resp.get('message', 'Erro MP')}
+
+
+def _usuario_por_id(uid):
+    conn = _conn()
+    try:
+        c = conn.cursor()
+        c.execute('SELECT * FROM users WHERE id = %s AND ativo = TRUE', (uid,))
+        row = c.fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def _url_pagar(uid, plano='starter', origem=''):
+    url = f'{APP_URL}/pagar/{_oferta.token_pagar(app.secret_key, uid)}?plano={plano}'
+    return url + (f'&origem={origem}' if origem else '')
+
+
+def _amostra_leads(schema, limite=5):
+    """Os leads com contato mais recentes da conta (só para o próprio dono,
+    logado): nome, cidade e quais contatos existem, sem mostrar o contato."""
+    if not re.match(r'^emp_\d+$', schema or ''):
+        return []
+    try:
+        conn = _conn()
+        try:
+            c = conn.cursor()
+            c.execute(f"""SELECT COALESCE(NULLIF(nome_fantasia, ''), razao_social) AS nome, cidade, estado,
+                                 COALESCE(telefone, '') <> '' OR COALESCE(whatsapp, '') <> '' AS tem_tel,
+                                 COALESCE(email, '') <> '' AS tem_email, COALESCE(cnpj, '') <> '' AS tem_cnpj
+                          FROM {schema}.empresas
+                          WHERE COALESCE(telefone, '') <> '' OR COALESCE(email, '') <> '' OR COALESCE(whatsapp, '') <> ''
+                          ORDER BY encontrado_em DESC NULLS LAST LIMIT %s""", (limite,))
+            return [dict(r) for r in c.fetchall() if r['nome']]
+        finally:
+            conn.close()
+    except Exception:
+        return []
+
+
+def _tela_pagar(user, plano_id, token, origem, expirado=False, amostra=None):
+    """Tela única de pagamento: link dos e-mails (sem login), teste vencido e
+    renovação. Pix na hora e cartão pelo checkout do Mercado Pago."""
+    if plano_id not in MP_PLANOS:
+        plano_id = 'starter'
+    schema = user.get('schema_name') or f"emp_{user['id']}"
+    try:
+        conn = _conn()
+        try:
+            resumo = emails_funil.resumo_leads(conn.cursor(), schema)
+        finally:
+            conn.close()
+    except Exception:
+        resumo = {'validos': 0, 'cnpj': 0, 'decisor': 0, 'contatados': 0}
+    primeira = not _ja_pagou(user['id'])
+    precos = {k: {'base': p['valor'], 'agora': _oferta.preco(p['valor'], primeira),
+                  'base_txt': _oferta.reais(p['valor']), 'agora_txt': _oferta.reais(_oferta.preco(p['valor'], primeira))}
+              for k, p in MP_PLANOS.items()}
+    plano_atual = user.get('plano') or 'trial'
+    expira = user.get('plano_expira')
+    vigente = bool(expira and expira > _dt.datetime.now())
+    _evento('paywall_viewed', user['id'], origem=(origem or 'pagar')[:40], plano=plano_id)
+    return render_template('pagar.html', token=token, plano=plano_id, precos=precos, primeira=primeira,
+                           resumo=resumo, expirado=expirado, amostra=amostra or [], origem=origem,
+                           renovacao=plano_atual in MP_PLANOS, vigente=vigente,
+                           garantia_dias=_oferta.GARANTIA_DIAS, marca_cnpj=os.environ.get('MARCA_CNPJ', ''),
+                           ga_id=GA_MEASUREMENT_ID)
+
+
+@app.route('/pagar/<token>')
+@limiter.limit("30 per minute")
+def pagar(token):
+    """Link de pagamento em 1 clique (e-mails e tela de teste vencido)."""
+    uid = _oferta.uid_do_token(app.secret_key, token)
+    user = _usuario_por_id(uid) if uid else None
+    if not user:
+        return redirect(url_for('login'))
+    origem = re.sub(r'[^a-z0-9_]', '', (request.args.get('origem') or '').lower())[:40]
+    expira = user.get('plano_expira')
+    expirado = (user.get('plano') or 'trial') == 'trial' and bool(expira and expira < _dt.datetime.now())
+    resp = app.make_response(_tela_pagar(user, request.args.get('plano', 'starter'), token, origem, expirado))
+    resp.headers['X-Robots-Tag'] = 'noindex, nofollow'
+    resp.headers['Referrer-Policy'] = 'no-referrer'
+    return resp
+
+
+def _uid_pagar_ou_404(token):
+    uid = _oferta.uid_do_token(app.secret_key, token)
+    user = _usuario_por_id(uid) if uid else None
+    if not user:
+        abort(404)
+    return user
+
+
+@app.route('/api/pagar/<token>/pix', methods=['POST'])
+@limiter.limit("5 per minute")
+def api_pagar_pix(token):
+    if not MP_ACCESS_TOKEN:
+        return jsonify({'error': 'Pagamento indisponível no momento'}), 503
+    user = _uid_pagar_ou_404(token)
+    d = request.get_json(silent=True) or {}
+    plano_id = d.get('plano') if d.get('plano') in MP_PLANOS else 'starter'
+    try:
+        http_status, corpo = _mp_criar_pix(user, plano_id, str(d.get('origem') or 'pagar')[:40])
+    except Exception:
+        logger.exception(request.path)
+        return jsonify({'error': 'Erro ao gerar o Pix. Tente de novo em instantes.'}), 500
+    return jsonify(corpo), http_status
+
+
+@app.route('/api/pagar/<token>/cartao', methods=['POST'])
+@limiter.limit("5 per minute")
+def api_pagar_cartao(token):
+    if not MP_ACCESS_TOKEN:
+        return jsonify({'error': 'Pagamento indisponível no momento'}), 503
+    user = _uid_pagar_ou_404(token)
+    d = request.get_json(silent=True) or {}
+    plano_id = d.get('plano') if d.get('plano') in MP_PLANOS else 'starter'
+    try:
+        http_status, corpo = _mp_criar_preferencia(
+            user, plano_id, f'{_MP_BASE}/pagamento/{{r}}?t={token}', str(d.get('origem') or 'pagar')[:40])
+    except Exception:
+        logger.exception(request.path)
+        return jsonify({'error': 'Erro ao abrir o pagamento. Tente de novo em instantes.'}), 500
+    return jsonify(corpo), http_status
+
+
+@app.route('/api/pagar/<token>/status/<int:payment_id>')
+@limiter.limit("30 per minute")
+def api_pagar_status(token, payment_id):
+    user = _uid_pagar_ou_404(token)
+    if not MP_ACCESS_TOKEN:
+        return jsonify({'status': 'indisponivel'}), 503
+    pay = _mp_consultar(payment_id)
+    if not pay:
+        return jsonify({'status': 'desconhecido'}), 404
+    status, plano = _mp_aplicar(pay, user['id'])
+    return jsonify({'status': status, 'plano': plano})
+
+
+def _mp_devolver(payment_id):
+    """Devolução total no Mercado Pago → True se o MP aceitou."""
+    import requests as http
+    r = http.post(f'https://api.mercadopago.com/v1/payments/{int(payment_id)}/refunds',
+                  headers={'Authorization': f'Bearer {MP_ACCESS_TOKEN}', 'Content-Type': 'application/json',
+                           'X-Idempotency-Key': f'devolucao_{int(payment_id)}'},
+                  json={}, timeout=20)
+    return r.status_code in (200, 201)
+
+
+def _garantia_da_conta(uid):
+    """O pagamento coberto pela garantia (1ª compra, até 7 dias) ou None."""
+    conn = _conn()
+    try:
+        c = conn.cursor()
+        c.execute("""SELECT mp_payment_id, status, aplicado_em, valor FROM pagamentos
+                     WHERE user_id = %s AND aplicado_em IS NOT NULL ORDER BY aplicado_em""", (uid,))
+        pags = [dict(r) for r in c.fetchall()]
+    finally:
+        conn.close()
+    if not pags:
+        return None
+    return pags[0] if _oferta.pode_devolver(pags[0], _dt.datetime.now(), len(pags)) else None
+
+
+@app.route('/api/garantia/devolver', methods=['POST'])
+@limiter.limit("3 per hour")
+@login_required
+def api_garantia_devolver():
+    """Garantia de 7 dias: devolve 100% da 1ª compra sem precisar falar com ninguém."""
+    uid = session.get('user_id')
+    pag = _garantia_da_conta(uid)
+    if not pag:
+        return jsonify({'error': f'A garantia vale para a 1ª compra, até {_oferta.GARANTIA_DIAS} dias depois.'}), 400
+    if not MP_ACCESS_TOKEN or not _mp_devolver(pag['mp_payment_id']):
+        return jsonify({'error': 'O Mercado Pago não aceitou a devolução agora. Tente de novo em alguns minutos.'}), 502
+    conn = _conn()
+    try:
+        c = conn.cursor()
+        emails_funil.migrar(c)   # as colunas dos e-mails do teste podem ainda não existir num banco novo
+        c.execute("UPDATE pagamentos SET status = 'refunded' WHERE mp_payment_id = %s", (pag['mp_payment_id'],))
+        # Quem pediu a devolução não recebe depois "seu teste acabou" nem a
+        # reativação (a reativação já pula quem teve pagamento liberado)
+        c.execute("""UPDATE users SET plano = 'trial', plano_expira = NOW(), trial_email_expired_sent = TRUE,
+                            trial_email_3d_sent = TRUE, trial_email_cota_sent = TRUE, trial_email_leads_sent = TRUE,
+                            trial_email_contato_sent = TRUE, trial_email_semleads_sent = TRUE
+                     WHERE id = %s""", (uid,))
+        conn.commit()
+    finally:
+        conn.close()
+    _evento('refund_requested', uid, valor=float(pag['valor'] or 0))
+    return jsonify({'ok': True})
+
+
+def _premiar_indicacoes():
+    """Indique e ganhe: quem indicou ganha 30 dias quando o indicado paga e
+    passa dos 7 dias da garantia (sem devolução). Uma vez por indicado."""
+    conn = _conn()
+    try:
+        c = conn.cursor()
+        c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS indicacao_premiada_em TIMESTAMP")
+        conn.commit()
+        c.execute("""SELECT u.id AS indicado, u.indicado_por AS quem FROM users u
+                     JOIN users q ON q.id = u.indicado_por AND q.ativo AND q.id <> u.id
+                     WHERE u.indicacao_premiada_em IS NULL
+                       AND EXISTS (SELECT 1 FROM pagamentos p WHERE p.user_id = u.id AND p.status = 'approved'
+                                   AND p.aplicado_em < NOW() - make_interval(days => %s))""",
+                  (_oferta.GARANTIA_DIAS,))
+        premios = [dict(r) for r in c.fetchall()]
+        for p in premios:
+            c.execute("UPDATE users SET indicacao_premiada_em = NOW() WHERE id = %s AND indicacao_premiada_em IS NULL "
+                      "RETURNING id", (p['indicado'],))
+            if not c.fetchone():
+                continue
+            c.execute("""UPDATE users SET plano = CASE WHEN plano IN ('starter', 'pro', 'enterprise') THEN plano
+                                                       ELSE 'starter' END,
+                                          plano_expira = GREATEST(COALESCE(plano_expira, NOW()), NOW())
+                                                         + make_interval(days => %s)
+                         WHERE id = %s""", (_oferta.PREMIO_INDICACAO_DIAS, p['quem']))
+            conn.commit()
+            _evento('referral_rewarded', p['quem'], indicado=p['indicado'], dias=_oferta.PREMIO_INDICACAO_DIAS)
+        return len(premios)
+    finally:
+        conn.close()
 
 
 @app.route('/api/pagamento/status/<int:payment_id>')
@@ -9967,66 +10353,20 @@ def api_planos():
 @app.route('/api/checkout', methods=['POST'])
 @login_required
 def api_checkout():
-    """Cria preferência de pagamento no Mercado Pago."""
-    import requests as http
+    """Cria preferência de pagamento no Mercado Pago (preço com a oferta do 1º mês)."""
     if not MP_ACCESS_TOKEN:
-        return jsonify({
-            'error': 'Mercado Pago não configurado'}), 500
+        return jsonify({'error': 'Mercado Pago não configurado'}), 500
     data = request.get_json(silent=True) or {}
-    plano_id = data.get('plano', 'pro')
-    plano = MP_PLANOS.get(plano_id)
-    if not plano:
+    plano_id = data.get('plano', 'starter')
+    if plano_id not in MP_PLANOS:
         return jsonify({'error': 'Plano inválido'}), 400
-
-    user = get_current_user()
-    _evento('checkout_started', user['id'], plano=plano_id, metodo='checkout_mp')
-    base = os.environ.get('BASE_URL', '')
-    if not base:
-        base = request.url_root.rstrip('/')
-        if base.startswith('http://') and 'railway' in base:
-            base = base.replace('http://', 'https://', 1)
-
-    pref = {
-        'items': [{
-            'title': plano['nome'],
-            'quantity': 1,
-            'unit_price': plano['valor'],
-            'currency_id': 'BRL',
-        }],
-        'payer': {'email': user['email']},
-        'back_urls': {
-            'success': f'{base}/pagamento/sucesso',
-            'failure': f'{base}/pagamento/falha',
-            'pending': f'{base}/pagamento/pendente',
-        },
-        'auto_return': 'approved',
-        'notification_url': f'{base}/webhook/mercadopago',
-        'external_reference': f"user_{user['id']}_{plano_id}",
-        'metadata': {
-            'user_id': user['id'],
-            'plano': plano_id,
-        },
-    }
     try:
-        r = http.post(
-            'https://api.mercadopago.com/checkout/preferences',
-            headers={
-                'Authorization': f'Bearer {MP_ACCESS_TOKEN}',
-                'Content-Type': 'application/json',
-            },
-            json=pref, timeout=15)
-        resp = r.json()
-        if r.status_code in (200, 201):
-            return jsonify({
-                'ok': True,
-                'init_point': resp.get('init_point'),
-                'sandbox_init_point': resp.get(
-                    'sandbox_init_point'),
-            })
-        return jsonify({
-            'error': resp.get('message', 'Erro MP')}), 400
-    except Exception as e:
-        logger.exception(f'{request.path}'); return jsonify({'error': 'Erro interno'}), 500
+        http_status, corpo = _mp_criar_preferencia(get_current_user(), plano_id,
+                                                   f'{_MP_BASE}/pagamento/{{r}}', 'painel')
+    except Exception:
+        logger.exception(f'{request.path}')
+        return jsonify({'error': 'Erro interno'}), 500
+    return jsonify(corpo), http_status
 
 
 @app.route('/webhook/mercadopago', methods=['POST'])
@@ -10078,60 +10418,19 @@ def webhook_mercadopago():
 @limiter.limit("5 per minute")
 @login_required
 def api_pagamento_pix():
-    """Gera pagamento PIX via Mercado Pago."""
-    import requests as http
+    """Gera pagamento PIX via Mercado Pago (preço com a oferta do 1º mês)."""
     if not MP_ACCESS_TOKEN:
         return jsonify({'error': 'MP não configurado'}), 500
     data = request.get_json(silent=True) or {}
-    plano_id = data.get('plano', 'pro')
-    plano = MP_PLANOS.get(plano_id)
-    if not plano:
+    plano_id = data.get('plano', 'starter')
+    if plano_id not in MP_PLANOS:
         return jsonify({'error': 'Plano inválido'}), 400
-    user = get_current_user()
-    _evento('checkout_started', user['id'], plano=plano_id, metodo='pix')
     try:
-        r = http.post(
-            'https://api.mercadopago.com/v1/payments',
-            headers={
-                'Authorization': f'Bearer {MP_ACCESS_TOKEN}',
-                'Content-Type': 'application/json',
-                # Chave única por tentativa: a fixa por cliente+plano fazia o MP
-                # devolver a cobrança anterior (já vencida) na 2ª tentativa
-                'X-Idempotency-Key': f"pix_{user['id']}_{plano_id}_{secrets.token_hex(8)}",
-            },
-            json={
-                'transaction_amount': plano['valor'],
-                'description': plano['nome'],
-                'payment_method_id': 'pix',
-                'payer': {'email': user['email']},
-                'external_reference': f"user_{user['id']}_{plano_id}",
-                'notification_url': f'{_MP_BASE}/webhook/mercadopago',
-                'metadata': {
-                    'user_id': user['id'],
-                    'plano': plano_id,
-                },
-            }, timeout=15)
-        pay = r.json()
-        if r.status_code in (200, 201):
-            pix_data = pay.get(
-                'point_of_interaction', {}).get(
-                'transaction_data', {})
-            try:
-                _mp_aplicar(pay, user['id'])
-            except Exception:
-                logger.exception("Erro ao registrar pagamento PIX")
-            return jsonify({
-                'ok': True,
-                'qr_code': pix_data.get('qr_code'),
-                'qr_code_base64': pix_data.get(
-                    'qr_code_base64'),
-                'payment_id': pay.get('id'),
-            })
-        return jsonify({
-            'error': pay.get('message',
-                str(pay.get('cause', 'Erro')))}), 400
-    except Exception as e:
-        logger.exception(f'{request.path}'); return jsonify({'error': 'Erro interno'}), 500
+        http_status, corpo = _mp_criar_pix(get_current_user(), plano_id, 'painel')
+    except Exception:
+        logger.exception(f'{request.path}')
+        return jsonify({'error': 'Erro interno'}), 500
+    return jsonify(corpo), http_status
 
 
 @app.route('/api/pagamento/cartao', methods=['POST'])
@@ -10148,7 +10447,8 @@ def api_pagamento_cartao():
     if not plano:
         return jsonify({'error': 'Plano inválido'}), 400
     user = get_current_user()
-    _evento('checkout_started', user['id'], plano=plano_id, metodo='cartao')
+    valor, primeira = _preco_para(user['id'], plano_id)
+    _evento('checkout_started', user['id'], plano=plano_id, metodo='cartao', valor=valor)
     card_token = data.get('token', '').strip()
     payment_method = data.get('payment_method_id', 'visa')
     cpf = data.get('cpf', '').replace('.', '').replace('-', '')
@@ -10168,7 +10468,7 @@ def api_pagamento_cartao():
                 'X-Idempotency-Key': f"card_{user['id']}_{plano_id}_{secrets.token_hex(8)}",
             },
             json={
-                'transaction_amount': plano['valor'],
+                'transaction_amount': valor,
                 'token': card_token,
                 'description': plano['nome'],
                 'installments': installments,
@@ -10180,10 +10480,7 @@ def api_pagamento_cartao():
                         'number': cpf,
                     },
                 },
-                'metadata': {
-                    'user_id': user['id'],
-                    'plano': plano_id,
-                },
+                'metadata': _mp_metadata(user['id'], plano_id, primeira, 'painel'),
             }, timeout=15)
         pay = r.json()
         status = pay.get('status')
@@ -10221,17 +10518,21 @@ def api_pagamento_cartao():
 
 
 @app.route('/pagamento/<resultado>')
-@login_required
 def pagamento_resultado(resultado):
     """Volta do checkout do Mercado Pago: confere o pagamento no próprio MP
-    (payment_id na URL) e só então diz que o plano está ativo."""
+    (payment_id na URL) e só então diz que o plano está ativo. Quem pagou
+    pelo link sem login volta com o token (?t=) do próprio link."""
+    uid = session.get('user_id') or _oferta.uid_do_token(app.secret_key, request.args.get('t'))
+    if not uid:
+        session['login_next'] = '/dashboard'
+        return redirect(url_for('login'))
     status, plano = '', None
     pid = request.args.get('payment_id') or request.args.get('collection_id') or ''
     if pid.isdigit() and MP_ACCESS_TOKEN:
         try:
             pay = _mp_consultar(pid)
             if pay:
-                status, plano = _mp_aplicar(pay, session.get('user_id'))
+                status, plano = _mp_aplicar(pay, uid)
         except Exception:
             logger.exception('MP: conferência na volta do checkout')
     nome = MP_PLANOS.get(plano or '', {}).get('nome', 'TurboVenda')
@@ -10292,7 +10593,20 @@ def api_meu_plano():
     except Exception:
         pass
     features = PLAN_FEATURES.get(plano, PLAN_FEATURES['trial'])
+    garantia = None
+    try:
+        primeira = not _ja_pagou(user['id'])
+        pag = None if primeira else _garantia_da_conta(user['id'])
+        if pag:
+            garantia = _oferta.garantia_ate(pag['aplicado_em']).strftime('%d/%m')
+    except Exception:
+        primeira = False
+    precos = {k: _oferta.preco(p['valor'], primeira) for k, p in MP_PLANOS.items()}
     return jsonify({
+        'precos': precos,
+        'precos_txt': {k: _oferta.reais(v) for k, v in precos.items()},
+        'oferta_1o_mes': primeira,
+        'garantia_ate': garantia,
         'plano': plano,
         'ativo': ativo,
         'expira': str(expira) if expira else None,
@@ -10460,7 +10774,8 @@ def _toque_atual(ref):
 
 
 # Indicação (Fase 7): cada conta tem um link /?indica=<código>; o cadastro que
-# chega por ele grava users.indicado_por. Prêmio: TODO-VALIDAR (decisão do dono).
+# chega por ele grava users.indicado_por. Prêmio: 30 dias para quem indicou quando
+# o indicado paga e passa da garantia (_premiar_indicacoes, oferta.py).
 def _codigo_indicacao(uid):
     assinatura = _hmac.new(str(app.secret_key).encode(), f'indica:{int(uid)}'.encode(),
                            'sha256').hexdigest()[:8]
@@ -11262,7 +11577,7 @@ def descadastrar(token):
                          'Saiu dos e-mails do teste grátis e dos lembretes de pagamento. '
                          'Avisos sobre um plano pago (como o vencimento) continuam, porque fazem parte do serviço.')
     else:
-        titulo, texto = ('Link inválido.', 'Responda qualquer e-mail nosso pedindo para sair que tiramos você na hora.')
+        titulo, texto = ('Link inválido.', 'Use o link "Não quero mais receber estes e-mails" do e-mail mais recente que você recebeu.')
     return (f'<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">'
             f'<title>Descadastro — TurboVenda</title></head>'
@@ -11271,6 +11586,11 @@ def descadastrar(token):
             f'<div style="max-width:480px;background:#0d1526;border-radius:14px;padding:28px">'
             f'<h1 style="font-size:1.3rem;margin:0 0 10px">{titulo}</h1><p style="color:#94a3b8;line-height:1.6">{texto}</p>'
             f'<p><a href="/" style="color:#a5b4fc">Voltar ao TurboVenda</a></p></div></body></html>')
+
+
+def _link_pagar_email(uid, etapa, plano='starter'):
+    """Botão dos e-mails: pagamento em 1 clique, sem login, com a origem."""
+    return _url_pagar(uid, plano, f'email_{etapa}')
 
 
 def _funil_rodar():
@@ -11287,15 +11607,22 @@ def _funil_rodar():
         try:
             res = emails_funil.rodar(conn, _send_system_email, APP_URL,
                                      MP_PLANOS['starter']['valor'],
-                                     descadastro=_link_descadastro)
+                                     descadastro=_link_descadastro, link_pagar=_link_pagar_email)
             try:
                 res['pagantes'] = emails_funil.rodar_pagantes(
                     conn, _send_system_email, APP_URL,
                     {k: p['valor'] for k, p in MP_PLANOS.items()},
-                    descadastro=_link_descadastro)
+                    descadastro=_link_descadastro, link_pagar=_link_pagar_email)
             except Exception:
                 conn.rollback()
                 logger.exception('funil: avisos de pagantes falharam')
+            try:
+                res['reativacao'] = emails_funil.rodar_reativacao(
+                    conn, _send_system_email, APP_URL, MP_PLANOS['starter']['valor'],
+                    descadastro=_link_descadastro, link_pagar=_link_pagar_email)
+            except Exception:
+                conn.rollback()
+                logger.exception('funil: reativação falhou')
             try:
                 res['depoimentos'] = emails_funil.rodar_depoimentos(
                     conn, _send_system_email, APP_URL, descadastro=_link_descadastro)
@@ -11354,16 +11681,17 @@ def cron_trial_emails():
 
 @app.route('/assinar')
 def assinar():
-    """Link dos e-mails: abre o pagamento (PIX ou cartão) direto,
-    passando pelo login se precisar."""
+    """Botões de assinar do painel e links antigos dos e-mails: abre a tela de
+    pagamento da própria conta (Pix na hora ou cartão), passando pelo login
+    só se precisar. Os e-mails novos já levam o link assinado /pagar/<token>."""
     plano = request.args.get('plano', 'starter')
     if plano not in MP_PLANOS:
         plano = 'starter'
-    destino = f'/dashboard?upgrade={plano}'
+    origem = re.sub(r'[^a-z0-9_]', '', (request.args.get('origem') or '').lower())[:40]
     if not session.get('user_id'):
-        session['login_next'] = destino
+        session['login_next'] = f'/assinar?plano={plano}' + (f'&origem={origem}' if origem else '')
         return redirect(url_for('login'))
-    return redirect(destino)
+    return redirect(_url_pagar(session['user_id'], plano, origem).replace(APP_URL, '', 1))
 
 
 # =============================================================================

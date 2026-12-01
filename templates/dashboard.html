@@ -3100,8 +3100,10 @@ async function loadPlano(){
     const d=await r.json();
     const badge=document.getElementById('plano-badge');
     const btn=document.getElementById('btn-upgrade');
+    window._tvPrecos=d.precos_txt||null;window._tvOferta=!!d.oferta_1o_mes;
     if(d.plano==='trial'){
       btn.style.display='flex';
+      btn.innerHTML=d.oferta_1o_mes?'<i class="fa fa-bolt"></i> Assinar: 1º mês pela metade':'<i class="fa fa-bolt"></i> Assinar';
       badge.style.display='inline-block';
       const lim=d.limite_leads||50;
       const used=d.total_leads||0;
@@ -3142,7 +3144,7 @@ function mostrarIndicacao(d){
   const el=document.getElementById('indicacao');
   if(!el||!d.indicacao||(d.total_leads||0)<10)return;
   el.innerHTML=`<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#0d1526;border:1px solid rgba(255,255,255,.07);border-radius:12px;padding:12px 16px;margin:0 0 16px;font-size:13px;color:#94a3b8">
-    <span style="flex:1;min-width:200px">Conhece alguém que vende para empresas? Mande o seu link do TurboVenda:</span>
+    <span style="flex:1;min-width:200px"><strong style="color:#e2e8f0">Indique e ganhe 30 dias.</strong> Mande seu link para quem vende para empresas: quando a pessoa assinar, seu plano ganha 30 dias grátis, e ela paga só metade no 1º mês. <a href="/avaliar" style="color:#a5b4fc">Avaliar o TurboVenda</a></span>
     <code style="background:#111d35;padding:6px 10px;border-radius:6px;color:#cbd5e1;font-size:12px;word-break:break-all">${d.indicacao}</code>
     <button onclick="navigator.clipboard.writeText('${d.indicacao}');this.textContent='Copiado'" style="background:none;border:1px solid rgba(99,102,241,.4);color:#a5b4fc;border-radius:6px;padding:6px 12px;cursor:pointer">Copiar</button></div>`;
   el.style.display='block';
@@ -3157,15 +3159,22 @@ function mostrarFaixa(d){
   const dias=exp&&!isNaN(exp)?Math.ceil((exp-new Date())/864e5):null;
   const quando=dias!==null&&dias<=1?'menos de 1 dia':dias+' dias';
   let msg='',btn='',plano='starter',origem='';
+  const pS=(d.precos_txt||{}).starter||'R$ 97', of=d.oferta_1o_mes?` (1º mês por ${pS})`:` (${pS}/mês)`;
+  if(d.garantia_ate){
+    f.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;background:rgba(34,197,94,.06);border:1px solid rgba(34,197,94,.2);border-radius:12px;padding:12px 16px;margin:0 0 16px">
+      <span style="color:#cbd5e1;font-size:13px;line-height:1.5;flex:1;min-width:220px"><i class="fa fa-shield-halved" style="color:#4ade80"></i> Garantia de 7 dias até ${d.garantia_ate}: se o TurboVenda não servir para você, devolvemos 100% pelo Mercado Pago.</span>
+      <button onclick="pedirDevolucao(this)" style="background:none;border:1px solid rgba(255,255,255,.2);color:#cbd5e1;border-radius:8px;padding:8px 14px;cursor:pointer;white-space:nowrap">Pedir devolução</button></div>`;
+    f.style.display='block';return;
+  }
   if(!d.plano||d.plano==='trial'){
     if(d.trial_expirado){
-      msg=`Seu teste acabou e o robô parou.${used?` Os ${used} leads que ele encontrou continuam salvos.`:''} Continue com o Starter por R$97/mês.`;
+      msg=`Seu teste acabou e o robô parou.${used?` Os ${used} leads que ele encontrou continuam salvos.`:''} Continue com o Starter${of}.`;
       btn='Continuar com o Starter';origem='faixa_teste_acabou';
     }else if(lim&&used>=lim){
-      msg=`Seu robô encontrou ${used} leads e pausou no limite do teste grátis. Com o Starter (R$97/mês) ele volta a buscar na hora, até 500 por mês.`;
+      msg=`Seu robô encontrou ${used} leads e pausou no limite do teste grátis. Assine o Starter${of} e ele volta a buscar na hora, até 500 por mês.`;
       btn='Continuar com o Starter';origem='faixa_cota';
     }else if(used>=10&&dias!==null&&dias<=3){
-      msg=`Faltam ${quando} de teste e seu robô já encontrou ${used} leads. Assine o Starter para ele não parar.`;
+      msg=`Faltam ${quando} de teste e seu robô já encontrou ${used} leads. Assine o Starter${of} para ele não parar.`;
       btn='Assinar o Starter';origem='faixa_fim_teste';
     }
   }else if(d.plano==='starter'||d.plano==='pro'){
@@ -3194,96 +3203,69 @@ function mostrarFaixa(d){
     <button onclick="abrirPlano('${plano}','${origem}')" style="background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff;border:none;border-radius:8px;padding:10px 18px;font-weight:700;cursor:pointer;white-space:nowrap">${btn}</button></div>`;
   f.style.display='block';
 }
+async function pedirDevolucao(b){
+  if(!confirm('Pedir a devolução de 100% do valor? O plano volta para o teste encerrado e o robô para.'))return;
+  b.disabled=true;b.textContent='Pedindo...';
+  try{
+    const r=await fetch('/api/garantia/devolver',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    const d=await r.json();
+    if(d.ok){b.textContent='Devolução pedida';alert('Pronto. O Mercado Pago devolve o valor no mesmo meio de pagamento (Pix na hora; cartão na próxima fatura).');location.reload();}
+    else{b.disabled=false;b.textContent='Pedir devolução';alert(d.error||'Não deu agora. Tente de novo.');}
+  }catch(e){b.disabled=false;b.textContent='Pedir devolução';}
+}
 function abrirPlano(plano,origem){
   upgradeProPlano(origem);
   selectPlan(plano);
 }
-var _selectedPlan='pro';
+var _selectedPlan='starter';
 function upgradeProPlano(origem){
   const ov=document.getElementById('overlay');
+  const P=window._tvPrecos||{starter:'R$ 97',pro:'R$ 297'}, of=!!window._tvOferta;
+  const cartao=(nome,preco,desc,id,selo)=>`<div onclick="selectPlan('${id}')" id="plan-${id}" style="flex:1;cursor:pointer;border:2px solid rgba(255,255,255,.08);border-radius:12px;padding:16px;text-align:center;transition:.2s;position:relative">
+        ${selo?`<div style="position:absolute;top:-10px;left:50%;transform:translateX(-50%);background:#16a34a;color:#fff;font-size:9px;font-weight:700;padding:2px 10px;border-radius:10px;white-space:nowrap">${selo}</div>`:''}
+        <div style="font-weight:700;color:#e2e8f0;font-size:14px">${nome}</div>
+        <div style="font-size:26px;font-weight:900;color:#818cf8;margin:6px 0">${preco}<span style="font-size:12px;font-weight:400;color:#94a3b8">${of?' no 1º mês':'/mês'}</span></div>
+        <div style="font-size:11px;color:#94a3b8">${desc}</div></div>`;
   ov.innerHTML=`<div class="modal" style="max-width:520px;padding:28px">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px">
-      <h3 style="margin:0;color:#e2e8f0"><i class="fa fa-crown" style="color:#f59e0b"></i> Upgrade TurboVenda</h3>
-      <button onclick="document.getElementById('overlay').style.display='none'" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:20px">&times;</button>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px">
+      <h3 style="margin:0;color:#e2e8f0">${of?'Seu 1º mês sai pela metade':'Assinar o TurboVenda'}</h3>
+      <button onclick="document.getElementById('overlay').style.display='none'" aria-label="Fechar" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:20px">&times;</button>
     </div>
-    <div style="display:flex;gap:10px;margin-bottom:20px">
-      <div onclick="selectPlan('starter')" id="plan-starter" style="flex:1;cursor:pointer;border:2px solid rgba(255,255,255,.08);border-radius:12px;padding:16px;text-align:center;transition:.2s">
-        <div style="font-weight:700;color:#cbd5e1;font-size:14px">Starter</div>
-        <div style="font-size:28px;font-weight:900;color:#818cf8;margin:6px 0">R$97<span style="font-size:13px;font-weight:400;color:#94a3b8">/mês</span></div>
-        <div style="font-size:11px;color:#94a3b8">500 leads | Email | Pipeline</div>
-      </div>
-      <div onclick="selectPlan('pro')" id="plan-pro" style="flex:1;cursor:pointer;border:2px solid rgba(99,102,241,.5);border-radius:12px;padding:16px;text-align:center;background:rgba(99,102,241,.08);transition:.2s;position:relative">
-        <div style="position:absolute;top:-10px;left:50%;transform:translateX(-50%);background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff;font-size:9px;font-weight:700;padding:2px 10px;border-radius:10px">POPULAR</div>
-        <div style="font-weight:700;color:#e2e8f0;font-size:14px">Pro</div>
-        <div style="font-size:28px;font-weight:900;color:#818cf8;margin:6px 0">R$297<span style="font-size:13px;font-weight:400;color:#94a3b8">/mês</span></div>
-        <div style="font-size:11px;color:#94a3b8">Ilimitado | IA 24/7 | WhatsApp</div>
-      </div>
+    <div style="display:flex;gap:10px;margin-bottom:18px;flex-wrap:wrap">
+      ${cartao('Starter',P.starter,(of?'Depois R$ 97/mês · ':'')+'500 leads/mês, e-mail, funil','starter',of?'50% OFF NO 1º MÊS':'')}
+      ${cartao('Pro',P.pro,(of?'Depois R$ 297/mês · ':'')+'Sem limite, sequências, WhatsApp','pro','')}
     </div>
-    <div style="display:flex;gap:8px;margin-bottom:16px">
-      <button onclick="showPayMethod('pix')" id="pm-pix" class="btn-cfg" style="flex:1;padding:10px;font-size:13px;background:rgba(34,197,94,.12);border-color:rgba(34,197,94,.25);color:#22c55e;font-weight:700"><i class="fa fa-qrcode"></i> PIX</button>
-      <button onclick="showPayMethod('card')" id="pm-card" class="btn-cfg" style="flex:1;padding:10px;font-size:13px"><i class="fa fa-credit-card"></i> Cartão</button>
-    </div>
-    <div id="pay-form">
-      <div id="pay-pix" style="text-align:center;padding:20px">
-        <button onclick="gerarPix()" class="btn-cfg" style="width:100%;padding:14px;background:rgba(34,197,94,.15);border-color:rgba(34,197,94,.3);color:#22c55e;font-size:15px;font-weight:700"><i class="fa fa-qrcode"></i> Gerar QR Code PIX</button>
-        <div id="pix-result" style="margin-top:16px"></div>
-      </div>
-      <div id="pay-card" style="display:none">
-        <div class="field" style="margin-bottom:10px"><label style="font-size:11px;color:#94a3b8">Número do cartão</label>
-          <input id="cc-num" placeholder="0000 0000 0000 0000" maxlength="19" style="width:100%;background:#111d35;border:1px solid rgba(255,255,255,.08);border-radius:8px;padding:10px;color:#f1f5f9;font-size:14px"></div>
-        <div style="display:flex;gap:8px;margin-bottom:10px">
-          <div class="field" style="flex:1"><label style="font-size:11px;color:#94a3b8">Validade</label>
-            <input id="cc-exp" placeholder="MM/AA" maxlength="5" style="width:100%;background:#111d35;border:1px solid rgba(255,255,255,.08);border-radius:8px;padding:10px;color:#f1f5f9;font-size:14px"></div>
-          <div class="field" style="flex:1"><label style="font-size:11px;color:#94a3b8">CVV</label>
-            <input id="cc-cvv" placeholder="123" maxlength="4" style="width:100%;background:#111d35;border:1px solid rgba(255,255,255,.08);border-radius:8px;padding:10px;color:#f1f5f9;font-size:14px"></div>
-        </div>
-        <div class="field" style="margin-bottom:10px"><label style="font-size:11px;color:#94a3b8">Nome no cartão</label>
-          <input id="cc-name" placeholder="NOME COMPLETO" style="width:100%;background:#111d35;border:1px solid rgba(255,255,255,.08);border-radius:8px;padding:10px;color:#f1f5f9;font-size:14px"></div>
-        <div class="field" style="margin-bottom:10px"><label style="font-size:11px;color:#94a3b8">CPF do titular</label>
-          <input id="cc-cpf" placeholder="000.000.000-00" maxlength="14" style="width:100%;background:#111d35;border:1px solid rgba(255,255,255,.08);border-radius:8px;padding:10px;color:#f1f5f9;font-size:14px"></div>
-        <button onclick="pagarCartao()" id="btn-pay-card" class="btn-cfg" style="width:100%;padding:14px;background:linear-gradient(135deg,#6366f1,#8b5cf6);border:none;color:#fff;font-size:15px;font-weight:700;border-radius:8px;cursor:pointer"><i class="fa fa-lock"></i> Pagar R$297</button>
-        <div id="card-result" style="margin-top:10px;font-size:12px;text-align:center"></div>
-      </div>
-    </div>
-    <div style="text-align:center;margin-top:12px;font-size:10px;color:#7a889c"><i class="fa fa-lock"></i> Pagamento seguro via Mercado Pago</div>
+    <button onclick="gerarPix()" id="btn-pix" class="btn-cfg" style="width:100%;padding:14px;background:linear-gradient(135deg,#22c55e,#16a34a);border:none;color:#fff;font-size:15px;font-weight:700;border-radius:10px;cursor:pointer"><i class="fa fa-qrcode"></i> <span id="txt-pix">Pagar com Pix</span></button>
+    <button onclick="pagarCartao()" id="btn-pay-card" class="btn-cfg" style="width:100%;padding:12px;margin-top:8px;font-size:14px;border-radius:10px"><i class="fa fa-credit-card"></i> Pagar com cartão</button>
+    <div id="pix-result" style="margin-top:14px;text-align:center"></div>
+    <div id="card-result" style="margin-top:8px;font-size:12px;text-align:center"></div>
+    <div style="margin-top:14px;background:rgba(34,197,94,.06);border:1px solid rgba(34,197,94,.2);border-radius:10px;padding:10px 12px;font-size:12px;color:#cbd5e1;line-height:1.5"><i class="fa fa-shield-halved" style="color:#4ade80"></i> <strong>Garantia de 7 dias</strong> na 1ª compra: se não servir, o botão "Pedir devolução" aparece aqui no painel e o Mercado Pago devolve 100%.</div>
+    <div style="text-align:center;margin-top:10px;font-size:11px;color:#7a889c"><i class="fa fa-lock"></i> Pagamento pelo Mercado Pago · sem renovação automática</div>
   </div>`;
   ov.style.display='flex';
-  selectPlan('pro');
+  selectPlan('starter');
   try{navigator.sendBeacon('/api/t/evento',new Blob([JSON.stringify({nome:'paywall_viewed',origem:(typeof origem==='string'&&origem)||'modal_painel'})],{type:'application/json'}))}catch(e){}
-  if(typeof gtag==='function')gtag('event','checkout_started',{currency:'BRL',value:297});
 }
 function selectPlan(p){
   _selectedPlan=p;
-  const vals={starter:97,pro:297};
-  const v=vals[p];
-  document.getElementById('plan-starter').style.borderColor=p==='starter'?'rgba(99,102,241,.5)':'rgba(255,255,255,.08)';
-  document.getElementById('plan-starter').style.background=p==='starter'?'rgba(99,102,241,.08)':'';
-  document.getElementById('plan-pro').style.borderColor=p==='pro'?'rgba(99,102,241,.5)':'rgba(255,255,255,.08)';
-  document.getElementById('plan-pro').style.background=p==='pro'?'rgba(99,102,241,.08)':'';
-  const btnCard=document.getElementById('btn-pay-card');
-  if(btnCard) btnCard.innerHTML=`<i class="fa fa-lock"></i> Pagar R$${v}`;
-}
-function showPayMethod(m){
-  ['pix','card'].forEach(t=>{
-    document.getElementById('pay-'+t).style.display=t===m?'':'none';
-    document.getElementById('pm-'+t).style.background=t===m?'rgba(99,102,241,.15)':'';
-    document.getElementById('pm-'+t).style.fontWeight=t===m?'700':'400';
-  });
+  ['starter','pro'].forEach(x=>{const el=document.getElementById('plan-'+x);if(!el)return;
+    el.style.borderColor=x===p?'rgba(99,102,241,.6)':'rgba(255,255,255,.08)';el.style.background=x===p?'rgba(99,102,241,.08)':'';});
+  const t=document.getElementById('txt-pix');
+  if(t)t.textContent='Pagar '+((window._tvPrecos||{})[p]||'')+' com Pix';
+  const pr=document.getElementById('pix-result');if(pr)pr.innerHTML='';
 }
 async function gerarPix(){
-  document.getElementById('pix-result').innerHTML='<i class="fa fa-spinner fa-spin"></i> Gerando PIX...';
+  document.getElementById('pix-result').innerHTML='<i class="fa fa-spinner fa-spin"></i> Gerando o Pix...';
   try{
     const r=await fetch('/api/pagamento/pix',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({plano:_selectedPlan})});
     const d=await r.json();
     if(d.ok){
       document.getElementById('pix-result').innerHTML=`
         <div style="background:#0d1526;border:1px solid rgba(34,197,94,.2);border-radius:10px;padding:16px">
-          ${d.qr_code_base64?`<img src="data:image/png;base64,${d.qr_code_base64}" style="width:200px;height:200px;margin:0 auto;display:block;border-radius:8px">`:
-          `<div style="background:#fff;padding:12px;border-radius:8px;word-break:break-all;font-size:11px;color:#000;margin-bottom:8px">${d.qr_code||'QR indisponível'}</div>`}
-          <div style="margin-top:12px"><label style="font-size:10px;color:#94a3b8">Código PIX (copie e cole)</label>
-          <div style="background:#111d35;padding:8px;border-radius:6px;font-size:10px;word-break:break-all;color:#cbd5e1;cursor:pointer" onclick="navigator.clipboard.writeText(this.innerText);this.style.color='#22c55e'">${d.qr_code||''}</div></div>
+          ${d.qr_code_base64?`<img src="data:image/png;base64,${d.qr_code_base64}" alt="QR Code do Pix" style="width:200px;height:200px;margin:0 auto;display:block;border-radius:8px;background:#fff;padding:6px">`:''}
+          <div style="margin-top:12px"><label style="font-size:10px;color:#94a3b8">Código Pix (toque para copiar)</label>
+          <div style="background:#111d35;padding:8px;border-radius:6px;font-size:10px;word-break:break-all;color:#cbd5e1;cursor:pointer" onclick="navigator.clipboard.writeText(this.innerText);this.style.color='#22c55e'">${esc(d.qr_code||'')}</div></div>
           <p id="pix-status" style="font-size:12px;color:#22c55e;margin-top:10px"><i class="fa fa-spinner fa-spin"></i> Aguardando o pagamento. Esta tela confirma sozinha assim que o Pix cair.</p>
-          <p style="font-size:11px;color:#94a3b8;margin-top:4px"><i class="fa fa-clock"></i> O código vale por 30 minutos</p>
         </div>`;
       if(d.payment_id)_pixAcompanhar(d.payment_id);
     }else{
@@ -3291,48 +3273,16 @@ async function gerarPix(){
     }
   }catch(e){document.getElementById('pix-result').innerHTML='<p style="color:#f87171">Erro de conexão</p>';}
 }
+// Cartão pelo checkout do Mercado Pago (cartão salvo, parcelamento e a tela que o cliente já conhece)
 async function pagarCartao(){
-  const num=document.getElementById('cc-num').value.replace(/\s/g,'');
-  const exp=document.getElementById('cc-exp').value;
-  const cvv=document.getElementById('cc-cvv').value;
-  const name=document.getElementById('cc-name').value;
-  const cpf=document.getElementById('cc-cpf').value.replace(/\D/g,'');
-  if(!num||!exp||!cvv||!name||!cpf){document.getElementById('card-result').innerHTML='<span style="color:#f87171">Preencha todos os campos</span>';return;}
-  document.getElementById('card-result').innerHTML='<i class="fa fa-spinner fa-spin" style="color:#818cf8"></i> Tokenizando cartão...';
-  const mpKey='{{ mp_public_key }}';
-  if(!mpKey){document.getElementById('card-result').innerHTML='<span style="color:#f87171">Pagamento por cartão indisponível no momento</span>';return;}
+  const out=document.getElementById('card-result');
+  out.innerHTML='<i class="fa fa-spinner fa-spin" style="color:#818cf8"></i> Abrindo o pagamento...';
   try{
-    if(!window.MercadoPago){
-      await new Promise((ok,fail)=>{const s=document.createElement('script');s.src='https://sdk.mercadopago.com/js/v2';s.onload=ok;s.onerror=fail;document.head.appendChild(s);});
-    }
-    const mp=new MercadoPago(mpKey,{locale:'pt-BR'});
-    const expParts=exp.split('/');
-    const expMonth=parseInt(expParts[0]);
-    const expYear=expParts[1].length===2?parseInt('20'+expParts[1]):parseInt(expParts[1]);
-    const bin6=num.substring(0,6);
-    let paymentMethodId='visa';
-    try{
-      const pmResp=await mp.getPaymentMethods({bin:bin6});
-      if(pmResp.results&&pmResp.results.length>0)paymentMethodId=pmResp.results[0].id;
-    }catch(e){}
-    const tokenResp=await mp.createCardToken({
-      cardNumber:num,expirationMonth:expMonth,expirationYear:expYear,
-      securityCode:cvv,cardholderName:name,
-      identificationType:'CPF',identificationNumber:cpf
-    });
-    if(!tokenResp||!tokenResp.id){document.getElementById('card-result').innerHTML='<span style="color:#f87171">Erro ao tokenizar cartão</span>';return;}
-    document.getElementById('card-result').innerHTML='<i class="fa fa-spinner fa-spin" style="color:#818cf8"></i> Processando pagamento...';
-    const r=await fetch('/api/pagamento/cartao',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({plano:_selectedPlan,token:tokenResp.id,payment_method_id:paymentMethodId,cpf,installments:1})});
+    const r=await fetch('/api/checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({plano:_selectedPlan})});
     const d=await r.json();
-    if(d.ok){
-      document.getElementById('card-result').innerHTML=`<span style="color:#22c55e"><i class="fa fa-check-circle"></i> Pagamento aprovado! Plano ${_selectedPlan} ativado.</span>`;
-      if(typeof gtag==='function')gtag('event','purchase',{currency:'BRL',value:_selectedPlan==='pro'?297:97,transaction_id:'card_'+Date.now(),items:[{item_name:_selectedPlan}]});
-      setTimeout(()=>{location.reload()},2000);
-    }else{
-      document.getElementById('card-result').innerHTML=`<span style="color:#f87171">${esc(d.error||'Pagamento recusado')}</span>`;
-    }
-  }catch(e){document.getElementById('card-result').innerHTML='<span style="color:#f87171">Erro ao processar cartão: '+(e.message||'erro de conexão')+'</span>';}
+    if(d.ok&&d.init_point){location.href=d.init_point;return;}
+    out.innerHTML=`<span style="color:#f87171">${esc(d.error||'Não deu para abrir o pagamento agora')}</span>`;
+  }catch(e){out.innerHTML='<span style="color:#f87171">Erro de conexão</span>';}
 }
 // Pix: o servidor confere com o Mercado Pago a cada 5 s enquanto o QR está na tela
 let _pixTimer=null;
@@ -3348,8 +3298,7 @@ function _pixAcompanhar(id){
         clearInterval(_pixTimer);
         const st=document.getElementById('pix-status');
         if(st)st.innerHTML='<i class="fa fa-circle-check"></i> Pagamento confirmado! Plano ativado.';
-        if(typeof gtag==='function')gtag('event','purchase',{currency:'BRL',value:_selectedPlan==='pro'?297:97,transaction_id:'pix_'+id,items:[{item_name:_selectedPlan}]});
-        setTimeout(()=>{location.href='/dashboard'},2500);
+                setTimeout(()=>{location.href='/dashboard'},2500);
       }
     }catch(e){}
   },5000);

@@ -10,6 +10,11 @@ cada momento que pesa na decisão de assinar, uma vez só por pessoa:
   2dias   faltam 2 dias para o teste acabar
   acabou  o teste acabou (até 3 dias depois)
 
+Depois que o teste acaba (rodar_reativacao), quem tem leads salvos e nunca
+pagou recebe 2 lembretes com o 1º mês pela metade (oferta.py): 5 dias e
+20 dias depois. Nenhum e-mail pede resposta: cada um tem um botão que leva
+direto ao pagamento (/pagar/<token>, sem login) e o descadastro.
+
 E a reativação de quem testou antes das correções de 03/11, quando o robô
 gravava contato errado (scripts/reativar_testes.py).
 
@@ -18,6 +23,8 @@ testar sem banco nem Resend.
 """
 import re
 from datetime import timedelta
+
+import oferta as _oferta
 
 LEADS_PRIMEIRO_AVISO = 10
 COTA_TESTE = 50
@@ -55,8 +62,15 @@ MIGRACOES = [
     # o aviso de vencimento de quem paga é transacional e continua
     'ALTER TABLE users ADD COLUMN IF NOT EXISTS emails_marketing_off BOOLEAN DEFAULT FALSE',
     'ALTER TABLE users ADD COLUMN IF NOT EXISTS depoimento_pedido_em TIMESTAMP',
+    'ALTER TABLE users ADD COLUMN IF NOT EXISTS reativa1_em TIMESTAMP',
+    'ALTER TABLE users ADD COLUMN IF NOT EXISTS reativa2_em TIMESTAMP',
 ]
 DIAS_AVISO_RENOVACAO = 3
+# Reativação de quem testou, tem leads salvos e nunca pagou
+REATIVA_DIAS = (5, 20)          # dias depois do fim do teste: 1º e 2º lembrete
+REATIVA_JANELA_DIAS = 75        # depois disso, não escreve mais
+REATIVA_POR_PASSADA = 25        # espalha os envios ao longo do dia
+FAQ_URL = 'https://www.turbovenda.com.br/precos#perguntas'
 NOMES_PLANO = {'starter': 'Starter', 'pro': 'Pro'}
 _EMAIL_OK = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
 _SCHEMA_OK = re.compile(r'^emp_\d+$')
@@ -105,6 +119,15 @@ def _reais(valor):
     return f'R$ {valor:.0f}' if float(valor).is_integer() else f'R$ {valor:.2f}'.replace('.', ',')
 
 
+def _oferta_txt(preco):
+    """1º mês por R$ 48,50 (depois R$ 97/mês)"""
+    return f'1º mês por {_reais(_oferta.preco(preco, True))} (depois {_reais(preco)}/mês)'
+
+
+def _pagar(url_pagar, app_url):
+    return url_pagar or f'{app_url}/assinar'
+
+
 def _numeros(r):
     partes = [f'<strong>{r["validos"]}</strong> com telefone ou e-mail']
     if r['cnpj']:
@@ -134,14 +157,14 @@ def _layout(empresa, paragrafos, botao, url, rodape=''):
     <a href="{url}" style="display:inline-block;background:#6366f1;color:#ffffff;text-decoration:none;padding:14px 28px;border-radius:8px;font-size:16px;font-weight:600">{botao}</a>
   </div>
   {f'<p style="font-size:14px;color:#64748b;line-height:1.5;margin:0 0 16px">{rodape}</p>' if rodape else ''}
-  <p style="font-size:14px;color:#64748b;line-height:1.5;margin:0">Ficou com dúvida ou algo não funcionou? Responda este e-mail.</p>
+  <p style="font-size:14px;color:#64748b;line-height:1.5;margin:0">Dúvidas sobre planos e pagamento: <a href="{FAQ_URL}" style="color:#6366f1">perguntas frequentes</a>.</p>
   <hr style="border:none;border-top:1px solid #e2e8f0;margin:28px 0 16px">
   <p style="font-size:12px;color:#94a3b8;margin:0">Você recebe este e-mail porque criou uma conta de teste no TurboVenda.</p>
   __DESCADASTRO__
 </div>'''
 
 
-def email_leads(empresa, r, expira, app_url, preco):
+def email_leads(empresa, r, expira, app_url, preco, url_pagar=None):
     assunto = f'Seus primeiros {r["validos"]} leads chegaram'
     html = _layout(empresa, [
         f'O robô do TurboVenda já encontrou empresas para você vender: {_numeros(r)}.',
@@ -152,40 +175,40 @@ def email_leads(empresa, r, expira, app_url, preco):
     return assunto, html
 
 
-def email_cota(empresa, r, expira, app_url, preco):
+def email_cota(empresa, r, expira, app_url, preco, url_pagar=None):
     assunto = f'Seu robô encontrou {r["validos"]} leads e pausou'
     html = _layout(empresa, [
         f'O robô chegou ao limite de {COTA_TESTE} leads do teste grátis: {_numeros(r)}.',
-        f'Ele pausou para não passar disso. Com o plano Starter, por {_reais(preco)} '
-        'por mês, ele volta a buscar na hora, até 500 leads.',
-    ], 'Continuar com o Starter', f'{app_url}/assinar',
-        'Pagamento por PIX ou cartão. Com PIX, libera na hora.')
+        'Ele pausou para não passar disso. Com o plano Starter ele volta a buscar na hora, '
+        f'até 500 leads por mês. Seu {_oferta_txt(preco)}.',
+    ], f'Continuar por {_reais(_oferta.preco(preco, True))}', _pagar(url_pagar, app_url),
+        f'Pix libera na hora. Garantia de {_oferta.GARANTIA_DIAS} dias e sem renovação automática.')
     return assunto, html
 
 
-def email_contato(empresa, r, expira, app_url, preco):
+def email_contato(empresa, r, expira, app_url, preco, url_pagar=None):
     assunto = f'Seus {r["validos"]} leads ainda não receberam nenhuma mensagem'
     html = _layout(empresa, [
         f'O robô encontrou {_numeros(r)}, mas nenhum foi contatado ainda. Lead sem mensagem não vira venda.',
         'No painel, abra um lead e clique em <strong>WhatsApp</strong> ou <strong>E-mail</strong>: a mensagem já '
         'vem escrita para a empresa dele, é só revisar e enviar. Comece pelos que têm o nome do sócio.',
     ], 'Mandar a primeira mensagem', f'{app_url}/dashboard',
-        f'Seu teste grátis vai até {_data_br(expira)}. Quer ajuda para escrever a abordagem? Responda este e-mail.')
-    return assunto, html
-
-
-def email_semleads(empresa, r, expira, app_url, preco):
-    assunto = 'Seu robô ainda não encontrou leads: posso ajudar?'
-    html = _layout(empresa, [
-        'Faz um dia que você criou a conta e o robô ainda não trouxe nenhuma empresa com telefone ou e-mail.',
-        'Quase sempre é a configuração: o que você vende e para quem. Responda este e-mail contando em uma frase '
-        'o que vende e o tipo de empresa que compra de você, que eu ajusto os termos de busca com você.',
-    ], 'Revisar a configuração', f'{app_url}/configurar',
         f'Seu teste grátis vai até {_data_br(expira)}.')
     return assunto, html
 
 
-def email_2dias(empresa, r, expira, app_url, preco):
+def email_semleads(empresa, r, expira, app_url, preco, url_pagar=None):
+    assunto = 'Seu robô ainda não encontrou leads: falta um ajuste'
+    html = _layout(empresa, [
+        'Faz um dia que você criou a conta e o robô ainda não trouxe nenhuma empresa com telefone ou e-mail.',
+        'Quase sempre é a configuração: o que você vende e para quem. Abra a configuração, descreva isso em '
+        'uma frase e clique para gerar os termos de busca com IA. O robô volta a buscar sozinho.',
+    ], 'Ajustar a configuração', f'{app_url}/configurar',
+        f'Seu teste grátis vai até {_data_br(expira)}.')
+    return assunto, html
+
+
+def email_2dias(empresa, r, expira, app_url, preco, url_pagar=None):
     assunto = 'Seu teste do TurboVenda acaba em 2 dias'
     achados = (f'Até agora o robô encontrou {_numeros(r)}.' if r['validos']
                else 'Seu robô ainda não trouxe leads. Confira a configuração no '
@@ -193,12 +216,13 @@ def email_2dias(empresa, r, expira, app_url, preco):
     html = _layout(empresa, [
         f'Seu teste grátis vai até <strong>{_data_br(expira)}</strong>. {achados}',
         'Depois dessa data o robô para de buscar. O que ele já encontrou continua salvo.',
-    ], f'Assinar o Starter por {_reais(preco)}/mês', f'{app_url}/assinar',
-        'Pagamento por PIX ou cartão. Com PIX, libera na hora.')
+        f'Assinando agora, o {_oferta_txt(preco)}.',
+    ], f'Assinar por {_reais(_oferta.preco(preco, True))} no 1º mês', _pagar(url_pagar, app_url),
+        f'Pix ou cartão. Garantia de {_oferta.GARANTIA_DIAS} dias e sem renovação automática.')
     return assunto, html
 
 
-def email_acabou(empresa, r, expira, app_url, preco):
+def email_acabou(empresa, r, expira, app_url, preco, url_pagar=None):
     if r['validos']:
         assunto = f'Seu teste acabou. Seus {r["validos"]} leads continuam salvos'
         primeiro = (f'O teste grátis terminou e o robô parou. Tudo o que ele '
@@ -208,13 +232,13 @@ def email_acabou(empresa, r, expira, app_url, preco):
         primeiro = 'O teste grátis terminou e o robô parou.'
     html = _layout(empresa, [
         primeiro,
-        f'Para voltar a buscar, assine o Starter: {_reais(preco)} por mês, até 500 leads.',
-    ], 'Pagar com PIX e continuar', f'{app_url}/assinar',
-        'Também aceitamos cartão.')
+        f'Para voltar a buscar, assine o Starter: {_oferta_txt(preco)}, até 500 leads por mês.',
+    ], 'Pagar com Pix e continuar', _pagar(url_pagar, app_url),
+        f'Também aceitamos cartão. Garantia de {_oferta.GARANTIA_DIAS} dias e sem renovação automática.')
     return assunto, html
 
 
-def email_reativacao(empresa, r, expira, app_url, preco):
+def email_reativacao(empresa, r, expira, app_url, preco, url_pagar=None):
     assunto = 'Consertamos o TurboVenda e liberamos mais 7 dias de teste'
     if r['validos']:
         conta = f'Sua conta já tem {_numeros(r)}.'
@@ -249,30 +273,30 @@ def _rodape_pagante(html):
                         'Você recebe este e-mail porque tem uma assinatura do TurboVenda.')
 
 
-def email_renova(empresa, plano, valor, expira, app_url):
+def email_renova(empresa, plano, valor, expira, app_url, url_pagar=None):
     nome = NOMES_PLANO.get(plano, plano)
     assunto = f'Seu plano {nome} vence em {_data_br(expira)}'
     html = _layout(empresa, [
         f'Seu plano {nome} do TurboVenda vale até <strong>{_data_br(expira)}</strong>.',
         f'Para o robô não parar, renove por {_reais(valor)}. Com PIX, libera na hora '
         'e os 30 dias novos contam a partir do fim do plano atual, sem perder nenhum dia.',
-    ], f'Renovar o {nome}', f'{app_url}/assinar?plano={plano}',
+    ], f'Renovar o {nome}', url_pagar or f'{app_url}/assinar?plano={plano}',
         'Não quer renovar? Não precisa fazer nada: nada é cobrado sem você pagar.')
     return assunto, _rodape_pagante(html)
 
 
-def email_vencido(empresa, plano, valor, expira, app_url, r):
+def email_vencido(empresa, plano, valor, expira, app_url, r, url_pagar=None):
     nome = NOMES_PLANO.get(plano, plano)
     assunto = f'Seu plano {nome} venceu e o robô pausou'
     html = _layout(empresa, [
         f'Seu plano {nome} venceu em {_data_br(expira)} e o robô parou de buscar. '
         + (f'Tudo o que ele encontrou continua salvo: {_numeros(r)}.' if r['validos'] else ''),
         f'Para ele voltar a buscar, renove por {_reais(valor)}. Com PIX, libera na hora.',
-    ], f'Renovar o {nome}', f'{app_url}/assinar?plano={plano}')
+    ], f'Renovar o {nome}', url_pagar or f'{app_url}/assinar?plano={plano}')
     return assunto, _rodape_pagante(html)
 
 
-def email_pix_pendente(empresa, plano, valor, app_url):
+def email_pix_pendente(empresa, plano, valor, app_url, url_pagar=None):
     nome = NOMES_PLANO.get(plano, plano)
     assunto = 'Seu PIX do TurboVenda não foi pago'
     html = _layout(empresa, [
@@ -280,7 +304,7 @@ def email_pix_pendente(empresa, plano, valor, app_url):
         '(o código vale 30 minutos).',
         'Se ainda quiser continuar, gere um código novo: leva um minuto e o plano '
         'libera assim que o PIX cair.',
-    ], 'Gerar um PIX novo', f'{app_url}/assinar?plano={plano}',
+    ], 'Gerar um Pix novo', url_pagar or f'{app_url}/assinar?plano={plano}',
         'Se você já pagou por outro meio, ignore este e-mail.')
     return assunto, html
 
@@ -289,11 +313,32 @@ def email_depoimento(empresa, r, app_url):
     assunto = 'O TurboVenda está ajudando nas suas vendas?'
     html = _layout(empresa, [
         f'Seu robô já encontrou {_numeros(r)}.',
-        'Queremos saber como está sendo: responda este e-mail com uma ou duas frases '
-        'sobre o que mudou na sua prospecção, ou sobre o que ainda falta.',
-        'Só publicamos o seu comentário no site, com o nome da sua empresa, se você '
-        'autorizar por escrito na resposta. Sem autorização, ele fica só entre nós.',
-    ], 'Abrir meu painel', f'{app_url}/dashboard')
+        'Queremos saber como está sendo. Leva 30 segundos: dê uma nota de 1 a 5 e, se quiser, '
+        'conte em uma frase o que mudou na sua prospecção.',
+        'Só publicamos o seu comentário no site se você marcar a autorização. Sem ela, fica só entre nós.',
+    ], 'Dar minha nota', f'{app_url}/avaliar')
+    return assunto, html
+
+
+def email_reativa(empresa, r, expira, app_url, preco, url_pagar=None, segundo=False):
+    """Quem testou, tem leads salvos e nunca pagou: 5 e 20 dias depois do teste."""
+    metade = _reais(_oferta.preco(preco, True))
+    if segundo:
+        assunto = f'Seus {r["validos"]} leads ainda estão aqui'
+        primeiro = (f'Faz algumas semanas que o robô parou. Os leads que ele encontrou para você '
+                    f'continuam salvos: {_numeros(r)}.')
+    else:
+        assunto = f'Seus {r["validos"]} leads continuam salvos, e o 1º mês sai pela metade'
+        primeiro = (f'Seu teste do TurboVenda acabou em {_data_br(expira)}, e tudo o que o robô '
+                    f'encontrou continua na sua conta: {_numeros(r)}.')
+    html = _layout(empresa, [
+        primeiro,
+        f'Para voltar, o 1º mês do Starter sai por <strong>{metade}</strong>, metade de {_reais(preco)}. '
+        'O robô volta a buscar na hora, do ponto onde parou, até 500 empresas novas por mês, '
+        'e os contatos dos leads que você já tem são liberados.',
+        f'Sem renovação automática e com garantia de {_oferta.GARANTIA_DIAS} dias: se não servir, '
+        'você pede a devolução no próprio painel.',
+    ], f'Voltar por {metade} com Pix', _pagar(url_pagar, app_url), 'Também aceitamos cartão.')
     return assunto, html
 
 
@@ -352,7 +397,7 @@ def _etapa_devida(u, r, agora):
     return None
 
 
-def rodar(conn, enviar, app_url, preco, agora=None, descadastro=None):
+def rodar(conn, enviar, app_url, preco, agora=None, descadastro=None, link_pagar=None):
     """Uma passada do funil. `enviar(para, assunto, html) -> bool`;
     `descadastro(user_id) -> url` põe o link de saída em 1 clique no rodapé.
 
@@ -395,8 +440,8 @@ def rodar(conn, enviar, app_url, preco, agora=None, descadastro=None):
             conn.commit()
             continue   # outra passada (deploy sobreposto) já pegou
         conn.commit()
-        assunto, html = MODELOS[etapa](u['empresa_nome'], r, u['plano_expira'],
-                                       app_url, preco)
+        assunto, html = MODELOS[etapa](u['empresa_nome'], r, u['plano_expira'], app_url, preco,
+                                       url_pagar=link_pagar(u['id'], etapa) if link_pagar else None)
         html = _com_descadastro(html, descadastro(u['id']) if descadastro else None)
         if enviar(u['email'], assunto, html):
             resultado[etapa] += 1
@@ -451,7 +496,7 @@ def reativar(conn, u, enviar, app_url, preco):
     return False
 
 
-def rodar_pagantes(conn, enviar, app_url, precos, agora=None, descadastro=None):
+def rodar_pagantes(conn, enviar, app_url, precos, agora=None, descadastro=None, link_pagar=None):
     """Avisos de quem já pagou ou tentou pagar (uma passada).
 
     - plano pago vencendo em até 3 dias: um aviso por vencimento
@@ -488,13 +533,14 @@ def rodar_pagantes(conn, enviar, app_url, precos, agora=None, descadastro=None):
             continue
         conn.commit()
         valor = precos.get(u['plano'], 0)
+        url = link_pagar(u['id'], 'vencido' if vencido else 'renova', u['plano']) if link_pagar else None
         if vencido:
             r = resumo_leads(cur, u['schema_name'] or f'emp_{u["id"]}')
             assunto, html = email_vencido(u['empresa_nome'], u['plano'], valor,
-                                          u['plano_expira'], app_url, r)
+                                          u['plano_expira'], app_url, r, url_pagar=url)
         else:
             assunto, html = email_renova(u['empresa_nome'], u['plano'], valor,
-                                         u['plano_expira'], app_url)
+                                         u['plano_expira'], app_url, url_pagar=url)
         html = _com_descadastro(html, None)   # transacional: aviso do plano pago
         if enviar(u['email'], assunto, html):
             res['vencido' if vencido else 'renova'] += 1
@@ -524,8 +570,8 @@ def rodar_pagantes(conn, enviar, app_url, precos, agora=None, descadastro=None):
         if not marcados:
             continue
         avisados.add(p['uid'])
-        assunto, html = email_pix_pendente(p['empresa_nome'], p['plano'],
-                                           float(p['valor'] or 0), app_url)
+        assunto, html = email_pix_pendente(p['empresa_nome'], p['plano'], float(p['valor'] or 0), app_url,
+                                           url_pagar=link_pagar(p['uid'], 'pix', p['plano']) if link_pagar else None)
         html = _com_descadastro(html, descadastro(p['uid']) if descadastro else None)
         if enviar(p['email'], assunto, html):
             res['pix'] += 1
@@ -576,3 +622,72 @@ def rodar_depoimentos(conn, enviar, app_url, agora=None, descadastro=None):
                         'WHERE id = %s', (u['funil_ultimo_email_em'], u['id']))
             conn.commit()
     return enviados
+
+
+def _etapa_reativa(u, agora):
+    """'reativa1', 'reativa2' ou None para um teste vencido que nunca pagou."""
+    expira = u['plano_expira']
+    if not expira or expira > agora - timedelta(days=REATIVA_DIAS[0]):
+        return None
+    if expira < agora - timedelta(days=REATIVA_JANELA_DIAS):
+        return None
+    if not u.get('reativa1_em'):
+        return 'reativa1'
+    if (not u.get('reativa2_em') and expira <= agora - timedelta(days=REATIVA_DIAS[1])
+            and agora - u['reativa1_em'] >= timedelta(days=REATIVA_DIAS[1] - REATIVA_DIAS[0])):
+        return 'reativa2'
+    return None
+
+
+def rodar_reativacao(conn, enviar, app_url, preco, agora=None, descadastro=None, link_pagar=None,
+                     limite=REATIVA_POR_PASSADA):
+    """Testes vencidos com leads salvos e nenhum pagamento: 2 lembretes com o
+    1º mês pela metade. Marca antes de enviar e desmarca se falhar; respeita
+    o descadastro e o intervalo mínimo entre e-mails."""
+    cur = conn.cursor()
+    migrar(cur)
+    conn.commit()
+    cur.execute('SELECT NOW()::timestamp AS agora')
+    agora = agora or cur.fetchone()['agora']
+    cur.execute("""SELECT id, email, empresa_nome, schema_name, plano_expira, funil_ultimo_email_em,
+                          reativa1_em, reativa2_em
+                   FROM users u
+                   WHERE plano = 'trial' AND ativo = TRUE AND emails_marketing_off IS NOT TRUE
+                     AND plano_expira BETWEEN %s AND %s
+                     AND NOT EXISTS (SELECT 1 FROM pagamentos p WHERE p.user_id = u.id
+                                     AND p.aplicado_em IS NOT NULL)
+                   ORDER BY plano_expira""",
+                (agora - timedelta(days=REATIVA_JANELA_DIAS), agora - timedelta(days=REATIVA_DIAS[0])))
+    res = {'reativa1': 0, 'reativa2': 0, 'falhas': 0}
+    for u in cur.fetchall():
+        if res['reativa1'] + res['reativa2'] >= limite:
+            break
+        if not _EMAIL_OK.match(u['email'] or ''):
+            continue
+        if u['funil_ultimo_email_em'] and agora - u['funil_ultimo_email_em'] < INTERVALO_MIN:
+            continue
+        etapa = _etapa_reativa(u, agora)
+        if not etapa:
+            continue
+        r = resumo_leads(cur, u['schema_name'] or f'emp_{u["id"]}')
+        if not r['validos']:
+            continue   # sem lead salvo não há o que recuperar
+        coluna = f'{etapa}_em'
+        cur.execute(f"""UPDATE users SET {coluna} = %s, funil_ultimo_email_em = %s
+                        WHERE id = %s AND {coluna} IS NULL RETURNING id""", (agora, agora, u['id']))
+        if not cur.fetchone():
+            conn.commit()
+            continue
+        conn.commit()
+        assunto, html = email_reativa(u['empresa_nome'], r, u['plano_expira'], app_url, preco,
+                                      url_pagar=link_pagar(u['id'], etapa) if link_pagar else None,
+                                      segundo=etapa == 'reativa2')
+        html = _com_descadastro(html, descadastro(u['id']) if descadastro else None)
+        if enviar(u['email'], assunto, html):
+            res[etapa] += 1
+        else:
+            cur.execute(f'UPDATE users SET {coluna} = NULL, funil_ultimo_email_em = %s WHERE id = %s',
+                        (u['funil_ultimo_email_em'], u['id']))
+            conn.commit()
+            res['falhas'] += 1
+    return res

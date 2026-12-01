@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% if expirado %}Seu teste acabou — TurboVenda{% elif renovacao %}Renovar o TurboVenda{% else %}Assinar o TurboVenda{% endif %}</title>
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" href="/static/favicon-96.png" type="image/png" sizes="96x96">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+{% include '_analytics.html' %}
+{% include '_fontes.html' %}
+  <link rel="stylesheet" href="/static/tokens.css">
+  <link rel="stylesheet" href="/static/components.css">
+  {% include '_icones.html' %}
+  <style>
+    *,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
+    body{font-family:'Inter',sans-serif;background:#060b18;color:#f1f5f9;min-height:100vh;padding:32px 16px 48px}
+    .wrap{max-width:560px;margin:0 auto}
+    .marca{color:#818cf8;font-weight:800;font-size:18px;margin-bottom:20px;display:block;text-decoration:none}
+    .card{background:#0d1526;border:1px solid rgba(255,255,255,.08);border-radius:18px;padding:28px 24px;margin-bottom:16px}
+    h1{font-size:23px;font-weight:800;line-height:1.3;letter-spacing:-.4px;margin-bottom:10px}
+    .sub{color:#94a3b8;font-size:15px;line-height:1.6}
+    .sub strong{color:#e2e8f0}
+    .nums{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0 4px}
+    .num{flex:1;min-width:110px;background:#111d35;border-radius:12px;padding:12px;text-align:center}
+    .num b{display:block;font-size:22px;color:#a5b4fc}
+    .num span{font-size:12px;color:#94a3b8}
+    .leads{list-style:none;margin-top:16px;border-top:1px solid rgba(255,255,255,.06)}
+    .leads li{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.06);font-size:14px}
+    .leads .n{color:#e2e8f0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .leads .c{color:#7a889c;font-size:12px}
+    .leads .t{white-space:nowrap;color:#4ade80;font-size:12px}
+    .trava{font-size:12px;color:#94a3b8;margin-top:8px}
+    h2{font-size:17px;font-weight:700;margin-bottom:14px}
+    .planos{display:flex;flex-direction:column;gap:10px;margin-bottom:18px}
+    .plano{display:flex;gap:12px;align-items:flex-start;border:2px solid rgba(255,255,255,.08);border-radius:14px;padding:14px;cursor:pointer}
+    .plano.sel{border-color:#6366f1;background:rgba(99,102,241,.08)}
+    .plano input{margin-top:4px;accent-color:#6366f1;width:18px;height:18px}
+    .plano .nome{font-weight:700;font-size:15px}
+    .plano .preco{font-size:15px;margin-top:2px}
+    .plano .preco s{color:#7a889c;margin-right:6px}
+    .plano .preco b{color:#a5b4fc;font-size:20px}
+    .plano .desc{font-size:12px;color:#94a3b8;margin-top:4px;line-height:1.5}
+    .selo{display:inline-block;background:rgba(34,197,94,.15);color:#4ade80;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;margin-left:6px}
+    .btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;border:none;border-radius:12px;padding:16px;font-size:16px;font-weight:700;cursor:pointer;font-family:inherit;text-decoration:none}
+    .btn-pix{background:linear-gradient(135deg,#22c55e,#16a34a);color:#fff;margin-bottom:10px}
+    .btn-card{background:transparent;border:1px solid rgba(255,255,255,.18);color:#e2e8f0}
+    .btn:disabled{opacity:.6;cursor:wait}
+    #pix{margin-top:16px;display:none;text-align:center}
+    #pix img{width:220px;height:220px;background:#fff;border-radius:12px;padding:8px}
+    #pix textarea{width:100%;margin-top:10px;background:#111d35;color:#cbd5e1;border:1px solid rgba(255,255,255,.1);border-radius:8px;padding:10px;font-size:12px;resize:none}
+    #pix .copiar{margin-top:8px}
+    .status{font-size:14px;margin-top:12px;color:#fbbf24}
+    .ok{color:#4ade80}
+    .erro{color:#f87171;font-size:14px;margin-top:10px}
+    .garantia{display:flex;gap:12px;align-items:flex-start;background:rgba(34,197,94,.06);border:1px solid rgba(34,197,94,.2);border-radius:14px;padding:14px 16px;margin-top:16px;font-size:14px;line-height:1.55;color:#cbd5e1}
+    .garantia i{color:#4ade80;font-size:20px;margin-top:2px}
+    .seguro{text-align:center;font-size:12px;color:#7a889c;margin-top:14px}
+    details{border-bottom:1px solid rgba(255,255,255,.06);padding:12px 0}
+    summary{cursor:pointer;font-weight:600;font-size:14px;color:#e2e8f0}
+    details p{color:#94a3b8;font-size:14px;line-height:1.6;margin-top:8px}
+    .rodape{text-align:center;font-size:12px;color:#7a889c;line-height:1.7}
+    .rodape a{color:#a5b4fc;text-decoration:none}
+    @media (max-width:420px){.card{padding:22px 16px}h1{font-size:21px}}
+  </style>
+</head>
+<body>
+<main class="wrap" id="main">
+  <a href="/" class="marca">TurboVenda</a>
+
+  <section class="card">
+    {% if expirado %}
+    <h1>Seu teste acabou. Tudo o que o robô achou continua salvo.</h1>
+    <p class="sub">O robô parou de buscar e os contatos ficaram trancados. Assine e ele volta a trabalhar na hora, do ponto onde parou.</p>
+    {% elif renovacao %}
+    <h1>Renove o TurboVenda</h1>
+    <p class="sub">{% if vigente %}Os 30 dias novos contam do fim do seu plano atual: você não perde nenhum dia.{% else %}Seu plano venceu e o robô pausou. Renove e ele volta a buscar na hora.{% endif %}</p>
+    {% else %}
+    <h1>Continue com o TurboVenda</h1>
+    <p class="sub">Assine e o robô segue buscando empresas para você vender, com telefone, e-mail e o sócio que decide.</p>
+    {% endif %}
+
+    {% if resumo.validos %}
+    <div class="nums">
+      <div class="num"><b>{{ resumo.validos }}</b><span>leads com contato</span></div>
+      {% if resumo.cnpj %}<div class="num"><b>{{ resumo.cnpj }}</b><span>com CNPJ</span></div>{% endif %}
+      {% if resumo.decisor %}<div class="num"><b>{{ resumo.decisor }}</b><span>com o sócio que decide</span></div>{% endif %}
+    </div>
+    {% endif %}
+
+    {% if amostra %}
+    <ul class="leads" aria-label="Alguns dos seus leads salvos">
+      {% for l in amostra %}
+      <li><div style="min-width:0"><div class="n">{{ l.nome }}</div><div class="c">{{ l.cidade or '' }}{% if l.estado %} - {{ l.estado }}{% endif %}</div></div>
+        <div class="t">{% if l.tem_tel %}<i class="fa fa-phone"></i> telefone {% endif %}{% if l.tem_email %}<i class="fa fa-envelope"></i> e-mail{% endif %}</div></li>
+      {% endfor %}
+    </ul>
+    <p class="trava"><i class="fa fa-lock"></i> Telefone, e-mail e mensagens prontas liberam assim que o pagamento cair.</p>
+    {% endif %}
+  </section>
+
+  <section class="card" aria-labelledby="t-plano">
+    <h2 id="t-plano">{% if primeira %}Seu 1º mês sai pela metade{% else %}Escolha o plano{% endif %}</h2>
+    <div class="planos" role="radiogroup">
+      <label class="plano{% if plano == 'starter' %} sel{% endif %}" data-plano="starter">
+        <input type="radio" name="plano" value="starter"{% if plano == 'starter' %} checked{% endif %}>
+        <div>
+          <div class="nome">Starter{% if primeira %}<span class="selo">50% off no 1º mês</span>{% endif %}</div>
+          <div class="preco">{% if primeira %}<s>{{ precos.starter.base_txt }}</s>{% endif %}<b>{{ precos.starter.agora_txt }}</b>{% if primeira %} no 1º mês{% else %}/mês{% endif %}</div>
+          <div class="desc">{% if primeira %}Depois {{ precos.starter.base_txt }}/mês. {% endif %}Até 500 leads novos por mês, e-mail em massa e funil de vendas.</div>
+        </div>
+      </label>
+      <label class="plano{% if plano == 'pro' %} sel{% endif %}" data-plano="pro">
+        <input type="radio" name="plano" value="pro"{% if plano == 'pro' %} checked{% endif %}>
+        <div>
+          <div class="nome">Pro{% if primeira %}<span class="selo">50% off no 1º mês</span>{% endif %}</div>
+          <div class="preco">{% if primeira %}<s>{{ precos.pro.base_txt }}</s>{% endif %}<b>{{ precos.pro.agora_txt }}</b>{% if primeira %} no 1º mês{% else %}/mês{% endif %}</div>
+          <div class="desc">{% if primeira %}Depois {{ precos.pro.base_txt }}/mês. {% endif %}Leads sem limite, sequências automáticas, WhatsApp e API.</div>
+        </div>
+      </label>
+    </div>
+
+    <button class="btn btn-pix" id="b-pix" type="button"><i class="fa fa-qrcode"></i> <span id="t-pix">Pagar {{ precos[plano].agora_txt }} com Pix</span></button>
+    <button class="btn btn-card" id="b-card" type="button"><i class="fa fa-credit-card"></i> Pagar com cartão</button>
+    <div id="erro" class="erro" role="alert"></div>
+
+    <div id="pix" aria-live="polite">
+      <img id="pix-img" alt="QR Code do Pix">
+      <textarea id="pix-cod" rows="3" readonly aria-label="Código Pix copia e cola"></textarea>
+      <button class="btn btn-card copiar" id="b-copiar" type="button"><i class="fa fa-copy"></i> Copiar código Pix</button>
+      <p class="status" id="pix-status"><i class="fa fa-spinner fa-spin"></i> Aguardando o pagamento. Esta tela confirma sozinha assim que o Pix cair.</p>
+    </div>
+
+    <div class="garantia"><i class="fa fa-shield-halved"></i>
+      <div><strong>Garantia de {{ garantia_dias }} dias.</strong> Se não servir para você, clique em "Pedir devolução" no seu painel e o Mercado Pago devolve 100% do valor. Sem formulário e sem precisar falar com ninguém.</div>
+    </div>
+    <p class="seguro"><i class="fa fa-lock"></i> Pagamento processado pelo Mercado Pago. Sem renovação automática: você paga um mês por vez.</p>
+  </section>
+
+  <section class="card" aria-labelledby="t-faq">
+    <h2 id="t-faq">Perguntas frequentes</h2>
+    <details><summary>O que acontece com meus leads se eu não assinar?</summary>
+      <p>Continuam guardados na sua conta. O robô fica parado e os contatos ficam trancados até você assinar.</p></details>
+    <details><summary>Vou ser cobrado todo mês sem perceber?</summary>
+      <p>Não. Não existe cobrança automática: você paga um mês por vez, por Pix ou cartão. Perto do vencimento mandamos um aviso e você renova só se quiser.</p></details>
+    <details><summary>Tem fidelidade ou multa para cancelar?</summary>
+      <p>Não. Se não renovar, o plano simplesmente termina no fim do mês pago.</p></details>
+    <details><summary>Pix ou cartão: o que libera mais rápido?</summary>
+      <p>Os dois liberam o plano assim que o Mercado Pago confirma. O Pix costuma cair em segundos; o cartão aceita parcelamento no checkout do Mercado Pago.</p></details>
+    <details><summary>E se eu mudar de ideia depois de pagar?</summary>
+      <p>Na primeira compra você tem {{ garantia_dias }} dias de garantia: o botão "Pedir devolução" fica no seu painel e o dinheiro volta pelo próprio Mercado Pago.</p></details>
+    <details><summary>Quem está por trás do TurboVenda?</summary>
+      <p>A AndersTech{% if marca_cnpj %} (CNPJ {{ marca_cnpj }}){% endif %}, de Passo Fundo/RS. <a href="/sobre" style="color:#a5b4fc">Conheça a empresa</a>.</p></details>
+  </section>
+
+  <p class="rodape"><a href="/termos">Termos</a> · <a href="/privacidade">Privacidade</a>{% if session.get('user_id') %} · <a href="/logout">Sair</a>{% endif %}</p>
+</main>
+<script>
+(function(){
+  var T = {{ token|tojson }}, ORIGEM = {{ (origem or 'pagar')|tojson }};
+  var PRECOS = {{ precos|tojson }};
+  var plano = {{ plano|tojson }}, timer = null;
+  function el(id){ return document.getElementById(id); }
+  function erro(msg){ el('erro').textContent = msg || ''; }
+  document.querySelectorAll('.plano').forEach(function(l){
+    l.addEventListener('change', function(){
+      plano = l.getAttribute('data-plano');
+      document.querySelectorAll('.plano').forEach(function(x){ x.classList.toggle('sel', x === l); });
+      el('t-pix').textContent = 'Pagar ' + PRECOS[plano].agora_txt + ' com Pix';
+      el('pix').style.display = 'none'; if (timer) clearInterval(timer); erro('');
+    });
+  });
+  function enviar(caminho){
+    return fetch('/api/pagar/' + encodeURIComponent(T) + '/' + caminho, {method: 'POST',
+      headers: {'Content-Type': 'application/json'}, body: JSON.stringify({plano: plano, origem: ORIGEM})})
+      .then(function(r){ return r.json().catch(function(){ return {error: 'Erro de conexão'}; }); });
+  }
+  el('b-pix').addEventListener('click', function(){
+    var b = this; b.disabled = true; erro('');
+    enviar('pix').then(function(d){
+      b.disabled = false;
+      if (!d.ok) { erro(d.error || 'Não deu para gerar o Pix agora. Tente de novo.'); return; }
+      el('pix-img').src = 'data:image/png;base64,' + d.qr_code_base64;
+      el('pix-cod').value = d.qr_code || '';
+      el('pix').style.display = 'block';
+      el('pix').scrollIntoView({behavior: 'smooth', block: 'center'});
+      acompanhar(d.payment_id);
+    }).catch(function(){ b.disabled = false; erro('Erro de conexão. Tente de novo.'); });
+  });
+  el('b-copiar').addEventListener('click', function(){
+    var t = el('pix-cod'); t.select();
+    try { navigator.clipboard.writeText(t.value); } catch (e) { document.execCommand('copy'); }
+    this.innerHTML = '<i class="fa fa-check"></i> Código copiado';
+  });
+  el('b-card').addEventListener('click', function(){
+    var b = this; b.disabled = true; erro('');
+    enviar('cartao').then(function(d){
+      if (d.ok && d.init_point) { location.href = d.init_point; return; }
+      b.disabled = false; erro(d.error || 'Não deu para abrir o pagamento agora. Tente de novo.');
+    }).catch(function(){ b.disabled = false; erro('Erro de conexão. Tente de novo.'); });
+  });
+  function acompanhar(id){
+    if (timer) clearInterval(timer);
+    var inicio = Date.now();
+    timer = setInterval(function(){
+      if (Date.now() - inicio > 30 * 60 * 1000) { clearInterval(timer); return; }
+      fetch('/api/pagar/' + encodeURIComponent(T) + '/status/' + id).then(function(r){ return r.json(); }).then(function(d){
+        if (d.status === 'approved') {
+          clearInterval(timer);
+          el('pix-status').innerHTML = '<span class="ok"><i class="fa fa-check-circle"></i> Pagamento confirmado! Seu plano está ativo.</span> <a href="/dashboard" style="color:#a5b4fc">Abrir o painel</a>';
+        }
+      }).catch(function(){});
+    }, 5000);
+  }
+})();
+</script>
+</body>
+</html>

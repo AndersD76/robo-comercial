@@ -104,5 +104,7 @@ def test_textos_de_renovacao_sao_honestos():
 
 def test_pedido_de_depoimento_so_com_autorizacao():
     assunto, html = ef.email_depoimento('ACME', {'validos': 12, 'cnpj': 3, 'decisor': 1}, 'https://x')
-    assert 'autorizar por escrito' in html and 'Sem autorização, ele fica só entre nós' in html
+    # a avaliação é dada dentro do app (/avaliar); o e-mail não pede resposta
+    assert 'marcar a autorização' in html and 'fica só entre nós' in html and '/avaliar' in html
+    assert 'responda' not in html.lower()
     assert ef._com_descadastro(html, 'https://x/descadastrar/1.a').count('/descadastrar/') == 1

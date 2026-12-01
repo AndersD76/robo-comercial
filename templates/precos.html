@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{% filter titulo_seo %}Planos e preços de prospecção B2B | TurboVenda{% endfilter %}</title>
-  <meta name="description" content="{% filter descricao_seo %}Planos TurboVenda: Grátis (50 leads), Starter R$97/mês (500 leads), Pro R$297/mês (ilimitado). Comece grátis, sem cartão de crédito.{% endfilter %}">
+  <meta name="description" content="{% filter descricao_seo %}Planos TurboVenda: Grátis (50 leads), Starter R$97/mês (500 leads) e Pro R$297/mês (ilimitado). 1º mês pela metade, garantia de 7 dias e sem cobrança automática.{% endfilter %}">
   <meta name="keywords" content="TurboVenda preços, planos TurboVenda, CRM B2B preço, prospecção automática valor">
   <meta name="robots" content="index, follow">
   <meta name="google-site-verification" content="VMyveSsuwuHW6VKMlQUXLacN3llx6ELz38VRdprEVxA">
@@ -143,7 +143,7 @@
     <div class="plan-name">Starter</div>
     <div class="plan-desc">Para quem quer crescer todo mês</div>
     <div class="plan-price">R$97 <small>/mês</small></div>
-    <div class="plan-period">cancele quando quiser</div>
+    <div class="plan-period"><strong style="color:#4ade80">1º mês por R$ 48,50</strong> · sem fidelidade</div>
     <ul class="plan-features">
       <li><i class="fa fa-check"></i> 500 leads/mês</li>
       <li><i class="fa fa-check"></i> CRM completo</li>
@@ -161,7 +161,7 @@
     <div class="plan-name">Pro</div>
     <div class="plan-desc">Tudo ilimitado + automações</div>
     <div class="plan-price">R$297 <small>/mês</small></div>
-    <div class="plan-period">cancele quando quiser</div>
+    <div class="plan-period"><strong style="color:#4ade80">1º mês por R$ 148,50</strong> · sem fidelidade</div>
     <ul class="plan-features">
       <li><i class="fa fa-check"></i> Leads ilimitados</li>
       <li><i class="fa fa-check"></i> Tudo do Starter</li>
@@ -178,14 +178,46 @@
 <p style="text-align:center;color:#94a3b8;font-size:13.5px;line-height:1.7;max-width:760px;margin:18px auto 0;padding:0 16px">
   <i class="fa fa-lock"></i> Pagamento por <strong>PIX</strong> (libera na hora) ou <strong>cartão</strong>, pelo Mercado Pago.
   Sem fidelidade e sem cobrança automática: cada pagamento vale 30 dias e você recebe um aviso antes de vencer.<br>
-  AndersTech{% if marca.cnpj %} · CNPJ {{ marca.cnpj }}{% endif %} · Passo Fundo/RS · <a href="mailto:suporte@turbovenda.com.br" style="color:#a5b4fc">suporte@turbovenda.com.br</a>
+  AndersTech{% if marca.cnpj %} · CNPJ {{ marca.cnpj }}{% endif %} · Passo Fundo/RS · <a href="/sobre" style="color:#a5b4fc">quem somos</a>
 </p>
 
-<section class="faq">
+<div style="max-width:760px;margin:22px auto 0;padding:0 16px">
+  <div style="display:flex;gap:14px;align-items:flex-start;background:rgba(34,197,94,.06);border:1px solid rgba(34,197,94,.22);border-radius:14px;padding:16px 18px;color:#cbd5e1;font-size:14.5px;line-height:1.6">
+    <i class="fa fa-shield-halved" style="color:#4ade80;font-size:22px;margin-top:2px"></i>
+    <div><strong style="color:#fff">Garantia de 7 dias na primeira compra.</strong> Se o TurboVenda não servir para você,
+      clique em "Pedir devolução" no seu painel e o Mercado Pago devolve 100% do valor. Sem formulário e sem precisar falar com ninguém.</div>
+  </div>
+</div>
+
+{% if avaliacoes %}
+<section style="max-width:900px;margin:40px auto 0;padding:0 16px" aria-labelledby="t-aval">
+  <h2 id="t-aval" style="text-align:center;font-size:1.3rem;font-weight:800;margin-bottom:18px">O que dizem os clientes</h2>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px">
+    {% for a in avaliacoes %}
+    <figure style="margin:0;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:18px">
+      <div style="color:#fbbf24;font-size:14px" aria-label="Nota {{ a.nota }} de 5">{% for _ in range(a.nota) %}★{% endfor %}</div>
+      <blockquote style="margin:8px 0 0;color:#e2e8f0;font-size:14.5px;line-height:1.6">“{{ a.texto }}”</blockquote>
+      <figcaption style="margin-top:10px;color:#94a3b8;font-size:12.5px">Cliente do TurboVenda{% if a.mes %} · {{ a.mes }}{% endif %}</figcaption>
+    </figure>
+    {% endfor %}
+  </div>
+  <p style="text-align:center;color:#7a889c;font-size:12px;margin-top:10px">Avaliações enviadas dentro do app, publicadas com autorização de quem escreveu.</p>
+</section>
+{% endif %}
+
+<section class="faq" id="perguntas">
   <h2>Perguntas frequentes</h2>
   <div class="faq-item">
-    <h3>Posso cancelar a qualquer momento?</h3>
-    <p>Sim. O cancelamento é imediato e você continua com acesso até o fim do período pago.</p>
+    <h3>Vou ser cobrado todo mês sem perceber?</h3>
+    <p>Não. Não existe cobrança automática nem fidelidade: você paga um mês por vez e só renova se quiser. Se não renovar, o plano termina no fim do mês pago e seus leads continuam salvos.</p>
+  </div>
+  <div class="faq-item">
+    <h3>E se eu pagar e não gostar?</h3>
+    <p>Na primeira compra você tem 7 dias de garantia. O botão "Pedir devolução" aparece no seu painel e o Mercado Pago devolve 100% no mesmo meio de pagamento (Pix na hora; cartão na fatura).</p>
+  </div>
+  <div class="faq-item">
+    <h3>Como funciona o 1º mês pela metade?</h3>
+    <p>Quem nunca assinou paga metade no primeiro mês: R$ 48,50 no Starter ou R$ 148,50 no Pro. A partir do segundo mês, o valor normal. O desconto já aparece na tela de pagamento.</p>
   </div>
   <div class="faq-item">
     <h3>Como funciona o pagamento?</h3>
@@ -201,7 +233,7 @@
   </div>
   <div class="faq-item">
     <h3>Posso mudar de plano depois?</h3>
-    <p>Sim. Faça upgrade ou downgrade a qualquer momento pela área de configurações.</p>
+    <p>Sim. No painel, clique em Assinar e escolha o outro plano. Os 30 dias novos contam do fim do plano atual, sem perder nenhum dia.</p>
   </div>
 </section>
 </main>
@@ -231,11 +263,11 @@
     const ctaStarter=document.querySelector('.plan.featured .btn-plan');
     const ctaPro=document.querySelector('.plan:last-child .btn-plan');
     if(ctaStarter){
-      ctaStarter.href='/dashboard?upgrade=starter';
-      ctaStarter.textContent='Assinar Starter por R$97/mês';
+      ctaStarter.href='/assinar?plano=starter&origem=precos';
+      ctaStarter.textContent=d.oferta_1o_mes?'Assinar Starter: 1º mês por R$ 48,50':'Assinar Starter por R$97/mês';
     }
     if(ctaPro){
-      ctaPro.href='/dashboard?upgrade=pro';
+      ctaPro.href='/assinar?plano=pro&origem=precos';
       ctaPro.textContent='Assinar Pro';
     }
     // Atualizar nav: trocar "Entrar" e "Comecar gratis" por "Meu Painel"

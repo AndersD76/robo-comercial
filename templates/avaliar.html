@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Avaliar o TurboVenda</title>
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+{% include '_analytics.html' %}
+{% include '_fontes.html' %}
+  <link rel="stylesheet" href="/static/tokens.css">
+  {% include '_icones.html' %}
+  <style>
+    *,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
+    body{font-family:'Inter',sans-serif;background:#060b18;color:#f1f5f9;min-height:100vh;padding:32px 16px}
+    .card{max-width:520px;margin:0 auto;background:#0d1526;border:1px solid rgba(255,255,255,.08);border-radius:18px;padding:28px 24px}
+    h1{font-size:22px;font-weight:800;margin-bottom:8px}
+    p{color:#94a3b8;font-size:15px;line-height:1.6}
+    .notas{display:flex;gap:8px;margin:18px 0}
+    .notas label{flex:1;text-align:center;border:2px solid rgba(255,255,255,.1);border-radius:12px;padding:12px 0;cursor:pointer;font-size:18px;font-weight:700}
+    .notas input{position:absolute;opacity:0}
+    .notas input:checked+span{color:#fbbf24}
+    .notas label:has(input:checked){border-color:#fbbf24;background:rgba(251,191,36,.08)}
+    .notas input:focus-visible+span{outline:2px solid #a5b4fc;outline-offset:4px}
+    textarea{width:100%;background:#111d35;color:#e2e8f0;border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:12px;font-size:15px;font-family:inherit;resize:vertical}
+    .aut{display:flex;gap:10px;align-items:flex-start;margin:14px 0 18px;color:#cbd5e1;font-size:14px;line-height:1.5}
+    .aut input{width:18px;height:18px;margin-top:2px;accent-color:#6366f1}
+    button{width:100%;background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff;border:none;border-radius:12px;padding:15px;font-size:16px;font-weight:700;cursor:pointer;font-family:inherit}
+    .erro{color:#f87171;margin-bottom:10px}
+    .link{display:flex;gap:8px;margin-top:12px}
+    .link code{flex:1;background:#111d35;padding:10px;border-radius:8px;color:#cbd5e1;font-size:12px;word-break:break-all}
+    .link button{width:auto;padding:10px 14px;font-size:14px}
+    a{color:#a5b4fc}
+  </style>
+</head>
+<body>
+<main class="card">
+  {% if salvo %}
+  <h1>Obrigado pela avaliação!</h1>
+  <p>Ela ajuda a melhorar o TurboVenda e mostra para outras empresas o que esperar.</p>
+  <h2 style="font-size:17px;margin:22px 0 6px">Indique e ganhe {{ premio_dias }} dias</h2>
+  <p>Mande o seu link para quem vende para empresas. Quando a pessoa assinar, seu plano ganha {{ premio_dias }} dias grátis, e ela paga só metade no 1º mês.</p>
+  <div class="link"><code id="lnk">{{ indicacao }}</code><button type="button" id="b-cp">Copiar</button></div>
+  <p style="margin-top:18px"><a href="/dashboard">Voltar ao painel</a></p>
+  <script>document.getElementById('b-cp').addEventListener('click',function(){try{navigator.clipboard.writeText(document.getElementById('lnk').textContent)}catch(e){}this.textContent='Copiado'});</script>
+  {% else %}
+  <h1>Como está sendo o TurboVenda?</h1>
+  <p>Leva 30 segundos. Sua nota vai direto para quem cuida do produto.</p>
+  <form method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    {% if erro %}<p class="erro" role="alert">{{ erro }}</p>{% endif %}
+    <fieldset style="border:none">
+      <legend class="sr-only" style="position:absolute;left:-9999px">Nota de 1 a 5</legend>
+      <div class="notas">
+        {% for n in range(1, 6) %}<label><input type="radio" name="nota" value="{{ n }}" required><span>{{ n }}★</span></label>{% endfor %}
+      </div>
+    </fieldset>
+    <label for="texto" style="display:block;font-size:14px;color:#cbd5e1;margin-bottom:6px">Em uma frase: o que mudou na sua prospecção? (opcional)</label>
+    <textarea id="texto" name="texto" rows="3" maxlength="400" placeholder="Ex.: achei em uma semana os fornecedores que levaria um mês para listar."></textarea>
+    <label class="aut"><input type="checkbox" name="autoriza" value="1"> Autorizo publicar este comentário no site do TurboVenda, sem meu nome e sem o nome da minha empresa.</label>
+    <button type="submit">Enviar avaliação</button>
+  </form>
+  <p style="margin-top:14px;font-size:13px"><a href="/dashboard">Voltar ao painel</a></p>
+  {% endif %}
+</main>
+</body>
+</html>
