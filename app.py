@@ -8977,7 +8977,10 @@ def api_exportar_dados():
 @limiter.limit("3 per hour")
 @login_required
 def api_excluir_dados():
-    """Exclui conta e todos os dados pessoais (LGPD Art. 18 - direito ao esquecimento)."""
+    """Exclui conta e todos os dados pessoais (LGPD Art. 18 - direito ao esquecimento).
+    O registro do pagamento fica (obrigação fiscal, LGPD art. 16, I): valor,
+    plano, status, id do Mercado Pago e datas, sem o vínculo com a conta. Antes
+    era apagado e a receita do app deixava de bater com o Mercado Pago."""
     uid = session.get('user_id')
     schema = _get_schema()
     conn = None
@@ -8985,7 +8988,7 @@ def api_excluir_dados():
         conn = _conn()
         c = conn.cursor()
         c.execute(psql.SQL('DROP SCHEMA IF EXISTS {} CASCADE').format(psql.Identifier(schema)))
-        c.execute('DELETE FROM pagamentos WHERE user_id = %s', (uid,))
+        c.execute('UPDATE pagamentos SET user_id = NULL WHERE user_id = %s', (uid,))
         c.execute('DELETE FROM api_tokens WHERE user_id = %s', (uid,))
         c.execute('DELETE FROM users WHERE id = %s', (uid,))
         conn.commit()

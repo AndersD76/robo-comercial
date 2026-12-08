@@ -33,8 +33,9 @@ def funil(cur, ini, fim):
                               WHERE nome = 'paywall_viewed' AND criado_em >= %s AND criado_em < %s""", p),
         'iniciou_pagamento': _contar(cur, 'eventos', """SELECT COUNT(DISTINCT user_id) AS n FROM eventos
                                      WHERE nome = 'checkout_started' AND criado_em >= %s AND criado_em < %s""", p),
-        'pagou': _q(cur, """SELECT COUNT(DISTINCT user_id) AS n FROM pagamentos
-                            WHERE aplicado_em >= %s AND aplicado_em < %s""", p)[0]['n'],
+        # conta excluída (LGPD) deixa o pagamento sem user_id: conta como um pagante
+        'pagou': _q(cur, """SELECT COUNT(DISTINCT user_id) + COUNT(*) FILTER (WHERE user_id IS NULL) AS n
+                            FROM pagamentos WHERE aplicado_em >= %s AND aplicado_em < %s""", p)[0]['n'],
         'receita': float(_q(cur, """SELECT COALESCE(SUM(valor), 0) AS n FROM pagamentos
                                     WHERE aplicado_em >= %s AND aplicado_em < %s""", p)[0]['n']),
     }
@@ -66,7 +67,7 @@ def dados_receita(cur, hoje=None, semanas=8):
     d['ltv'] = d['ticket'] / d['churn'] if d['ticket'] and d['churn'] else None
     d['por_entrada'] = _q(cur, """SELECT COALESCE(u.first_touch->>'lp', '(sem registro)') AS entrada,
                                          COUNT(*) AS compras, SUM(p.valor) AS receita
-                                  FROM pagamentos p JOIN users u ON u.id = p.user_id
+                                  FROM pagamentos p LEFT JOIN users u ON u.id = p.user_id
                                   WHERE p.aplicado_em IS NOT NULL GROUP BY 1 ORDER BY receita DESC LIMIT 10""")
     for r in d['por_entrada']:
         r['tipo'] = tipo_de_pagina(r['entrada']) if r['entrada'].startswith('/') else '—'

@@ -164,6 +164,38 @@ def test_exportar_e_excluir_os_proprios_dados():
     assert not sql('SELECT 1 FROM information_schema.schemata WHERE schema_name = %s', (schema,))
 
 
+def test_excluir_conta_guarda_o_pagamento_sem_vinculo_com_a_pessoa():
+    """LGPD art. 16, I: o registro do pagamento fica (fiscal) e a receita do app
+    continua batendo com o Mercado Pago; só sai o vínculo com a conta."""
+    import receita
+    c, uid, schema, _ = cliente_logado()
+    pay = {'id': 900101, 'status': 'approved', 'transaction_amount': 97.0,
+           'metadata': {'user_id': uid, 'plano': 'starter'}}
+    assert A._mp_aplicar(pay) == ('approved', 'starter')
+    campos = 'mp_payment_id, status, valor, plano, criado_em, aplicado_em'
+    antes = sql(f"SELECT {campos} FROM pagamentos WHERE mp_payment_id = '900101'")[0]
+    dia = antes['aplicado_em'].date()
+
+    def funil():
+        conn = A._conn()
+        try:
+            return receita.funil(conn.cursor(), dia, dia + timedelta(days=1))
+        finally:
+            conn.close()
+    f_antes = funil()
+    with c.session_transaction() as s:
+        s['_csrf'] = 'k'
+    r = c.post('/api/meus-dados/excluir', json={'confirmar': True}, headers={'X-CSRF-Token': 'k'})
+    assert r.status_code == 200, r.get_data(as_text=True)[:200]
+    assert not sql('SELECT 1 FROM users WHERE id = %s', (uid,))
+    assert not sql('SELECT 1 FROM information_schema.schemata WHERE schema_name = %s', (schema,))
+    depois = sql(f"SELECT user_id, {campos} FROM pagamentos WHERE mp_payment_id = '900101'")
+    assert len(depois) == 1 and depois[0]['user_id'] is None
+    assert {k: depois[0][k] for k in antes} == dict(antes)
+    f_depois = funil()
+    assert (f_depois['pagou'], f_depois['receita']) == (f_antes['pagou'], f_antes['receita'])
+
+
 def test_token_da_api_guardado_so_como_hash():
     c, uid, _, _ = cliente_logado()
     sql("UPDATE users SET plano = 'pro', plano_expira = NOW() + INTERVAL '30 days' WHERE id = %s", (uid,))
