@@ -336,3 +336,41 @@
 .fa-spin { animation: spin 1s linear infinite; }
 .animate-pulse { animation: pulse 2s ease-in-out infinite; }
 .animate-fadeIn { animation: fadeIn .3s ease; }
+
+/* ══ CABECALHO DO TESTE GRATIS (ciclo tv-pagamento-no-app) ═════ */
+/* Dias que faltam e o botao de assinar, em toda pagina logada do teste */
+.tv-teste {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-4);
+  padding: var(--sp-2) var(--sp-4);
+  background: linear-gradient(90deg, var(--accent-lo), rgba(139,92,246,.1));
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font);
+  font-size: var(--fs-base);
+  color: var(--text2);
+  text-align: center;
+}
+.tv-teste strong { color: var(--text); font-weight: var(--fw-bold); }
+.tv-teste i { color: var(--accent-hi); margin-right: var(--sp-1); }
+.tv-teste-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 6px var(--sp-4);
+  border-radius: var(--radius);
+  background: linear-gradient(135deg, var(--accent), #8b5cf6);
+  color: #fff;
+  font-size: var(--fs-base);
+  font-weight: var(--fw-bold);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.tv-teste-btn:hover { box-shadow: 0 4px 18px rgba(99,102,241,.35); }
+.tv-teste-btn:focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 2px; }
+@media (max-width: 520px) {
+  .tv-teste { font-size: var(--fs-sm); gap: var(--sp-2); }
+  .tv-teste-btn { width: 100%; justify-content: center; padding: var(--sp-2) var(--sp-3); }
+}

@@ -43,7 +43,6 @@ def client(tmp_path_factory, request):
     mp.setattr(A, 'PSEO_MIN_INDEX', 3)
     mp.setattr(A, 'PSEO_ESTADO_INDEX', 3)
     mp.setattr(A, 'PSEO_CIDADE_HUB_INDEX', 1)
-    mp.setattr(A, 'PSEO_PAGE_SIZE', 2)
     A._pseo_cache['data'] = None
     A._pseo_base_cache['em'] = 0.0
     request.addfinalizer(lambda: A._pseo_cache.update(data=None))
@@ -93,19 +92,14 @@ def test_paginas_do_sitemap_prontas_para_indexar(client, sitemap_programatico):
     assert not {t: u for t, u in titulos.items() if len(u) > 1}
 
 
-def test_paginacao_canonical_proprio_e_noindex(client, sitemap_programatico):
+def test_pagina_antiga_da_lista_volta_para_a_canonica(client, sitemap_programatico):
+    """A lista paginada com telefone saiu (ciclo tv-paginas-vendedor): o
+    endereço antigo ?pagina=N vai, com 301, para a página do segmento x cidade."""
     urls, _ = sitemap_programatico
-    combos = [u for u in urls if re.match(rf'^{BASE}/empresas/(?!cidade/)[^/]+/(?!estado)[^/]+$', u)]
-    for url in combos:
-        r = client.get(url.replace(BASE, '') + '?pagina=2')
-        if r.status_code != 200:
-            continue
-        d = _extrair(r.get_data(as_text=True))
-        assert d['canonical'] == url + '?pagina=2'
-        assert 'noindex' in d['robots']
-        assert '(pág. 2)' in d['title'] and len(d['title']) <= A.TITULO_MAX
-        return
-    pytest.fail('nenhuma combinação com 2 páginas na base sintética')
+    url = next(u for u in urls if re.match(rf'^{BASE}/empresas/(?!cidade/)[^/]+/(?!estado)[^/]+$', u))
+    r = client.get(url.replace(BASE, '') + '?pagina=2')
+    assert r.status_code == 301
+    assert r.headers['Location'].endswith(url.replace(BASE, ''))
 
 
 def test_combinacao_inexistente_da_404(client):
@@ -119,8 +113,7 @@ def test_cta_leva_segmento_e_cidade_ao_cadastro(client, sitemap_programatico):
     url = next(u for u in urls if re.match(rf'^{BASE}/empresas/(?!cidade/)[^/]+/(?!estado)[^/]+$', u))
     seg_slug, mun_slug = url.replace(BASE + '/empresas/', '').split('/')
     html = client.get(url.replace(BASE, '')).get_data(as_text=True)
-    assert 'data-cta="pseo-topo-a"' in html or 'data-cta="pseo-topo-b"' in html
-    assert 'data-cta="pseo-rodape"' in html
+    assert 'data-cta="pseo-baixe-topo"' in html and 'data-cta="pseo-rodape"' in html
     assert f'alvo={seg_slug}&amp;cidade={mun_slug}' in html
 
     alvo = A._alvo_pseo(seg_slug, mun_slug)
@@ -135,3 +128,100 @@ def test_cta_leva_segmento_e_cidade_ao_cadastro(client, sitemap_programatico):
     # alvo inválido não quebra o cadastro
     assert A._alvo_pseo('nao-existe', mun_slug) is None
     assert 'Seu robô começa por' not in client.get('/cadastro?alvo=x&cidade=y').get_data(as_text=True)
+
+
+def _combos(urls):
+    return [u for u in urls if re.match(rf'^{BASE}/empresas/(?!cidade/)[^/]+/(?!estado)[^/]+$', u)]
+
+
+def _contatos_da_base(client, url):
+    """Telefones e e-mails da base sintética para o segmento x cidade da URL."""
+    import sqlite3
+    seg_slug, mun_slug = url.replace(BASE + '/empresas/', '').split('/')
+    combo = A._pseo_agg()['combos'][(seg_slug, mun_slug)]
+    conn = sqlite3.connect(A._PSEO_SQLITE)
+    try:
+        linhas = conn.execute(
+            'SELECT telefone, telefone2, email FROM empresas_publicas '
+            'WHERE cnae_principal = ? AND municipio = ? AND uf = ?',
+            (combo['cnae'], combo['municipio_db'], combo['uf'])).fetchall()
+    finally:
+        conn.close()
+    return combo, {v for linha in linhas for v in linha if v}
+
+
+def test_pagina_publica_nunca_mostra_telefone_nem_email(client, sitemap_programatico):
+    """LGPD: a página pública mostra só contagens e nomes de empresas."""
+    urls, _ = sitemap_programatico
+    vistos = 0
+    for url in _combos(urls):
+        combo, contatos = _contatos_da_base(client, url)
+        if not contatos:
+            continue
+        html = client.get(url.replace(BASE, '')).get_data(as_text=True)
+        for valor in contatos:
+            assert valor not in html, (url, valor)
+            so_digitos = re.sub(r'\D', '', valor)
+            if '@' not in valor and len(so_digitos) >= 10:
+                assert so_digitos not in html, (url, valor)
+        assert 'tel:' not in html and 'mailto:' not in html
+        vistos += 1
+    assert vistos, 'a base sintética deveria ter contato em alguma combinação'
+
+
+def test_pagina_fala_com_quem_vende(client, sitemap_programatico):
+    """Título, H1 e botão para quem prospecta; número único da página."""
+    urls, _ = sitemap_programatico
+    url = _combos(urls)[0]
+    html = client.get(url.replace(BASE, '')).get_data(as_text=True)
+    d = _extrair(html)
+    combo = A._pseo_agg()['combos'][tuple(url.replace(BASE + '/empresas/', '').split('/'))]
+    assert re.search(r'<h1>Lista de .+ em .+ para prospecção</h1>', html)
+    assert d['title'].startswith('Lista de ') or d['title'].endswith(combo['municipio'])
+    assert 'O mercado em números' in html and 'ª' in html      # posição da cidade no estado
+    assert re.search(r'Baixe \d+ contatos? grátis|Testar grátis com estas empresas', html)
+    textos = set()
+    for u in _combos(urls)[:6]:
+        h = client.get(u.replace(BASE, '')).get_data(as_text=True)
+        textos.add(re.search(r'<div class="intro">(.*?)</div>', h, re.S).group(1))
+    assert len(textos) == len(_combos(urls)[:6])                   # nada de página igual
+
+
+def test_cadastro_entrega_a_primeira_busca(client, sitemap_programatico, monkeypatch):
+    """O que a página promete ("Baixe N contatos") é o que entra no painel:
+    só empresa (sem MEI), só contato próprio (sem telefone de contador)."""
+    urls, _ = sitemap_programatico
+    for url in _combos(urls):
+        seg_slug, mun_slug = url.replace(BASE + '/empresas/', '').split('/')
+        alvo = A._alvo_pseo(seg_slug, mun_slug)
+        if alvo['contatos']:
+            break
+    else:
+        pytest.fail('nenhuma combinação com contato na base sintética')
+    gravados = []
+
+    class Banco:
+        def cursor(self):
+            return self
+
+        def execute(self, sql, params=None):
+            gravados.append((' '.join(sql.split()), params))
+
+        def fetchone(self):
+            return {'id': len(gravados)}
+
+        def commit(self):
+            pass
+
+        def close(self):
+            pass
+    monkeypatch.setattr(A, '_conn', lambda *a, **k: Banco())
+    assert A._entregar_primeira_busca('emp_9', alvo) == alvo['contatos'] <= 20
+    leads = [p for s, p in gravados if s.startswith('INSERT INTO empresas')]
+    assert len(leads) == alvo['contatos']
+    for p in leads:
+        assert p[8] or p[10]                                         # telefone ou e-mail
+        assert p[11] == 'receita'
+        assert not A._primeira_busca.e_pessoa(p[1])
+    assert [s for s, _ in gravados if s.startswith('INSERT INTO logs')]
+    assert A._entregar_primeira_busca('publico; drop', alvo) == 0    # schema inválido não grava

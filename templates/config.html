@@ -102,6 +102,9 @@
     .token-reveal.show{display:block}
     .token-warn{color:#fbbf24;font-size:12px;margin-top:6px}
 
+    .ass-status{font-size:15px;line-height:1.6;color:var(--text);margin-bottom:8px}
+    .ass-nota{font-size:13px;line-height:1.6;color:var(--muted2);margin-bottom:14px}
+    .ass-msg{font-size:13px;margin-top:10px;color:var(--muted2)}
     .info-box{background:rgba(99,102,241,.06);border:1px solid var(--border);
         border-radius:10px;padding:14px;font-size:13px;color:var(--muted2);line-height:1.6;margin-top:8px}
     .info-box code{background:rgba(255,255,255,.06);padding:2px 7px;border-radius:5px;
@@ -173,6 +176,7 @@ function urlSegura(u){u=String(u||'').trim();if(!u)return '#';if(!/^https?:\/\//
     <a href="/logout" class="btn-sm btn-logout">Sair</a>
   </div>
 </header>
+{% include '_cabecalho_teste.html' %}
 
 <main id="main">
   {% if just_registered %}
@@ -469,6 +473,19 @@ function urlSegura(u){u=String(u||'').trim();if(!u)return '#';if(!/^https?:\/\//
       <p class="token-warn"><i class="fa fa-triangle-exclamation"></i> Este token não será exibido novamente. Copie agora.</p>
     </div>
   </div>
+
+  {% if assinatura %}
+  <!-- COBRANÇA AUTOMÁTICA (teste com cartão; assinatura_cartao.py) -->
+  <div class="card" id="assinatura">
+    <div class="card-title"><i class="fa fa-credit-card"></i> Cobrança automática no cartão</div>
+    <p class="ass-status"><strong>{{ assinatura.titulo }}</strong>{% if assinatura.detalhe %} {{ assinatura.detalhe }}{% endif %}</p>
+    {% if assinatura.ativa %}
+    <p class="ass-nota">Cancelar não apaga nada: {% if assinatura.no_teste %}o teste segue até o fim e nenhuma cobrança é feita{% else %}o plano vale até o fim do período já pago e não há cobrança nova{% endif %}.</p>
+    <button type="button" class="btn-gen" id="btn-cancelar-ass" data-cta="config-cancelar-cobranca"><i class="fa fa-ban"></i> Cancelar a cobrança automática</button>
+    <div class="ass-msg" id="ass-msg" role="status"></div>
+    {% endif %}
+  </div>
+  {% endif %}
 </main>
 
 <div class="toast" id="toast"></div>
@@ -1073,6 +1090,24 @@ try{
 renderTerms()
 loadTokens()
 </script>
+{% if assinatura and assinatura.ativa %}
+<script>
+(function(){
+  var b = document.getElementById('btn-cancelar-ass'), msg = document.getElementById('ass-msg');
+  if (!b) return;
+  b.addEventListener('click', function(){
+    if (!confirm('Cancelar a cobrança automática no cartão? Nenhuma cobrança nova será feita.')) return;
+    b.disabled = true; msg.textContent = '';
+    fetch('/api/assinatura/cancelar', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'})
+      .then(function(r){ return r.json().catch(function(){ return {error: 'Erro de conexão'}; }); })
+      .then(function(d){
+        if (d.ok) { msg.textContent = 'Cobrança automática cancelada. Nenhuma cobrança nova será feita.'; b.style.display = 'none'; return; }
+        b.disabled = false; msg.textContent = d.error || 'Não deu agora. Tente de novo.';
+      }).catch(function(){ b.disabled = false; msg.textContent = 'Erro de conexão. Tente de novo.'; });
+  });
+})();
+</script>
+{% endif %}
 {% include 'cookie_banner.html' %}
 </body>
 </html>

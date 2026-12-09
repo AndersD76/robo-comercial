@@ -37,6 +37,26 @@ def test_token_do_link_de_pagamento():
         assert oferta.uid_do_token('segredo', ruim) is None
 
 
+def test_link_de_pagamento_vence_em_7_dias():
+    agora = 1_800_000_000
+    t = oferta.token_pagar('segredo', 42, agora=agora)
+    assert oferta.uid_do_token('segredo', t, agora=agora + 6 * 86400) == 42
+    assert oferta.uid_do_token('segredo', t, agora=agora + 7 * 86400 + 1) is None
+    uid, vence, assinatura = t.split('.')
+    # trocar o prazo invalida a assinatura (não dá para esticar o link)
+    assert oferta.uid_do_token('segredo', f'{uid}.{int(vence) + 86400}.{assinatura}', agora=agora) is None
+    # formato antigo, sem prazo (<id>.<hmac>): não abre mais o pagamento
+    assert oferta.uid_do_token('segredo', f'{uid}.{assinatura}', agora=agora) is None
+
+
+def test_link_vencido_leva_ao_login_e_a_tela_de_planos(monkeypatch):
+    monkeypatch.setattr(app, '_usuario_por_id', lambda uid: _usuario() if uid == 7 else None)
+    c = app.app.test_client()
+    velho = oferta.token_pagar(app.app.secret_key, 7, agora=1_000_000_000)
+    r = c.get(f'/pagar/{velho}?plano=pro&origem=email_acabou')
+    assert r.status_code == 302 and r.headers['Location'].endswith('/assinar?plano=pro&origem=email_acabou')
+
+
 def test_garantia_so_na_primeira_compra_e_por_7_dias():
     pag = {'status': 'approved', 'aplicado_em': AGORA - timedelta(days=6)}
     assert oferta.pode_devolver(pag, AGORA, 1)
@@ -230,8 +250,10 @@ def test_assinar_leva_ao_link_da_propria_conta():
     with c.session_transaction() as s:
         s['user_id'] = 7
     r = c.get('/assinar?plano=pro&origem=faixa_cota')
-    token = oferta.token_pagar(app.app.secret_key, 7)
-    assert r.headers['Location'].endswith(f'/pagar/{token}?plano=pro&origem=faixa_cota')
+    destino = r.headers['Location']
+    assert destino.endswith('?plano=pro&origem=faixa_cota') and '/pagar/' in destino
+    token = destino.split('/pagar/', 1)[1].split('?', 1)[0]
+    assert oferta.uid_do_token(app.app.secret_key, token) == 7
 
 
 def test_devolucao_e_avaliacao_exigem_login():

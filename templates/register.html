@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>{% filter titulo_seo %}Teste grátis: 50 leads B2B sem cartão | TurboVenda{% endfilter %}</title>
+  <title>{% filter titulo_seo %}{% if exp_cartao == 'com' %}Teste grátis: 50 leads B2B por 14 dias{% else %}Teste grátis: 50 leads B2B sem cartão{% endif %} | TurboVenda{% endfilter %}</title>
   <meta name="description" content="{% filter descricao_seo %}Crie sua conta grátis no TurboVenda. Comece a prospectar leads B2B automaticamente com inteligência artificial. 50 leads grátis.{% endfilter %}">
   <meta name="robots" content="index, follow">
   <meta name="google-site-verification" content="VMyveSsuwuHW6VKMlQUXLacN3llx6ELz38VRdprEVxA">
@@ -61,6 +61,8 @@
     .footer-link{text-align:center;margin-top:20px;font-size:14px;color:#7a889c}
     .footer-link a{color:#818cf8;text-decoration:none;font-weight:600}
     .terms{font-size:12px;color:#7a889c;text-align:center;margin-top:12px;line-height:1.5}
+    .aviso-cartao{font-size:13px;color:#cbd5e1;line-height:1.55;margin-top:12px;background:rgba(99,102,241,.08);border:1px solid rgba(99,102,241,.25);border-radius:10px;padding:10px 12px}
+    .aviso-cartao i{color:#a5b4fc;margin-right:4px}
     .terms a{color:#818cf8;text-decoration:underline}
     .divider{display:flex;align-items:center;gap:12px;margin:20px 0;color:#7a889c;font-size:12px}
     .divider::before,.divider::after{content:'';flex:1;height:1px;background:rgba(255,255,255,.06)}
@@ -81,7 +83,7 @@
 
   <div class="benefits">
     <span class="benefit"><i class="fa fa-check"></i> 50 leads grátis</span>
-    <span class="benefit"><i class="fa fa-check"></i> Sem cartão</span>
+    <span class="benefit"><i class="fa fa-check"></i> {% if exp_cartao == 'com' %}Cancele quando quiser{% else %}Sem cartão{% endif %}</span>
     <span class="benefit"><i class="fa fa-check"></i> 2 min para configurar</span>
   </div>
 
@@ -89,7 +91,13 @@
   <div style="background:rgba(99,102,241,.1);border:1px solid rgba(99,102,241,.3);border-radius:12px;
       padding:14px 16px;margin:0 0 18px;font-size:14px;line-height:1.6;color:#cbd5e1">
     <strong style="color:#fff">Seu robô começa por: {{ alvo.segmento }} em {{ alvo.municipio }} - {{ alvo.uf }}</strong><br>
+    {% if alvo.contatos %}
+    Assim que a conta for criada, {% if alvo.contatos > 1 %}os {{ alvo.contatos }} primeiros contatos{% else %}o primeiro contato{% endif %} com telefone ou e-mail
+    (da base pública da Receita Federal) já {% if alvo.contatos > 1 %}ficam{% else %}fica{% endif %} no seu painel, prontos para baixar em planilha.
+    Depois, o robô segue pelas {{ alvo.n }} empresas ativas; no teste grátis, até 50 com contato.
+    {% else %}
     São {{ alvo.n }} empresas ativas. Ele busca telefone, e-mail e o sócio de cada uma; no teste grátis, as primeiras 50 com contato.
+    {% endif %}
   </div>
   {% endif %}
 
@@ -148,9 +156,22 @@
       <input type="password" name="senha" placeholder="••••••••" required minlength="6" autocomplete="new-password">
     </div>
     <button type="submit" class="btn">
-      <i class="fa fa-bolt"></i> Começar grátis com 50 leads
+      <i class="fa fa-bolt"></i> {% if alvo and alvo.contatos %}Criar conta e receber {% if alvo.contatos > 1 %}os {{ alvo.contatos }} contatos{% else %}o contato{% endif %}{% else %}Começar grátis com 50 leads{% endif %}
     </button>
+    {% if exp_cartao == 'com' %}
+    {# Teste com cartão (experimento teste_cartao, desligado por padrão): a regra
+       da cobrança aparece antes de criar a conta, não depois #}
+    <p class="aviso-cartao" data-exp="teste_cartao">
+      <i class="fa fa-credit-card" aria-hidden="true"></i>
+      O teste de {{ cartao.dias }} dias começa com um cartão cadastrado no Mercado Pago.
+      A 1ª cobrança, de {{ cartao.primeira }}{% if cartao.metade %} (Starter com 50% no 1º mês){% endif %}, só acontece
+      no fim do teste; depois, {{ cartao.depois }} por mês. Cancele no painel antes disso e nada é cobrado.
+    </p>
+    {% endif %}
   </form>
+  {% if exp_cartao %}
+  <script>window.addEventListener('load',function(){try{if(window.tvEvento)tvEvento('experimento_exposto',{exp:'teste_cartao',variante:{{ exp_cartao|tojson }}});}catch(e){}});</script>
+  {% endif %}
   <script>
   // Veio de uma isca: chega com a região e o que vende já preenchidos (o teste começa com os dados da ferramenta)
   (function(){var p=new URLSearchParams(location.search),r=p.get('regiao'),v=p.get('vende');

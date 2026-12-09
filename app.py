@@ -8,6 +8,7 @@ import datetime as _dt
 import hashlib
 import hmac as _hmac
 import json
+import math
 import os
 import random
 import re
@@ -43,6 +44,8 @@ from validacao_contato import email_valido, limpar_contatos
 import emails_funil
 import oferta as _oferta
 import contas as _contas
+import primeira_busca as _primeira_busca
+import assinatura_cartao as _cartao
 from pseo_data import (CNAE_B2B, CNAE_POR_CODIGO, CNAE_POR_SLUG,
                        PORTE_LABELS, UF_NOMES, cnae_formatado, do_uf,
                        no_uf, nome_municipio, slugify)
@@ -715,6 +718,15 @@ def _init_public_schema_safe():
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS aha_em TIMESTAMPTZ",
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS emails_marketing_off BOOLEAN DEFAULT FALSE",
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS indicado_por BIGINT",
+            # teste grátis com cartão (experimento teste_cartao): a versão sorteada
+            # no cadastro e a assinatura do Mercado Pago (preapproval) da conta
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS teste_cartao TEXT",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS mp_assinatura_id TEXT",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS mp_assinatura_status TEXT",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS mp_assinatura_valor NUMERIC(10,2)",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS mp_assinatura_inicio TIMESTAMP",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS mp_assinatura_autorizada_em TIMESTAMP",
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_mp_assinatura ON users (mp_assinatura_id)",
             # recuperação de senha (trazida da branch fix/robo-ativacao-seguranca, que
             # nunca entrou no master): só o hash do token, 1 hora, uso único
             """CREATE TABLE IF NOT EXISTS senha_reset (
@@ -1116,8 +1128,84 @@ def login_required(f):
             if request.method == 'GET':
                 session['login_next'] = request.full_path.rstrip('?')
             return redirect(url_for('login'))
+        # Teste vencido: toda página logada leva à tela de planos (com o
+        # paywall_viewed e a origem), nunca a uma tela de bloqueio genérica.
+        # Versão "com" do teste com cartão sem o cartão cadastrado: leva à tela
+        # de cadastrar o cartão. As APIs seguem respondendo (o robô e a cota já
+        # barram o que precisa).
+        if (request.method == 'GET' and not request.path.startswith('/api/')
+                and request.endpoint not in _SEM_BLOQUEIO and not session.get('admin_auth')):
+            motivo = _bloqueio_painel(session['user_id'])
+            if motivo == 'vencido':
+                return redirect(url_for('trial_expirado', de=(request.endpoint or '')[:40]))
+            if motivo == 'cartao':
+                return redirect(url_for('teste_cartao'))
         return f(*args, **kwargs)
     return decorated
+
+
+# Páginas logadas que nunca redirecionam para a tela de planos ou do cartão
+_SEM_BLOQUEIO = frozenset({'trial_expirado', 'teste_cartao', 'teste_cartao_volta'})
+
+
+def _utc_sem_fuso(valor):
+    """(momento, agora) no mesmo referencial: UTC sem fuso se veio com fuso;
+    senão o relógio do servidor (UTC em produção)."""
+    if isinstance(valor, str):
+        valor = _dt.datetime.fromisoformat(valor)
+    if valor is not None and valor.tzinfo is not None:
+        return valor.astimezone(_dt.timezone.utc).replace(tzinfo=None), _dt.datetime.utcnow()
+    return valor, _dt.datetime.now()
+
+
+def _bloqueio_painel(uid):
+    """'vencido' (teste acabou e nunca pagou), 'cartao' (versão "com" do teste
+    sem o cartão cadastrado) ou None. Sem cache: quem acabou de pagar ou de
+    cadastrar o cartão entra no painel na hora."""
+    conn = None
+    try:
+        conn = _conn()
+        c = conn.cursor()
+        c.execute('SELECT * FROM users WHERE id = %s', (uid,))
+        r = c.fetchone()
+    except Exception:
+        return None   # banco fora: não tranca ninguém por engano
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    if not r:
+        return None
+    conta = dict(r)
+    conta['plano_expira'], agora = _utc_sem_fuso(conta.get('plano_expira'))
+    return _cartao.bloqueio(conta, agora)
+
+
+def _info_teste(user):
+    """Cabeçalho do teste grátis (dias que faltam e a oferta do 1º pagamento;
+    no teste com cartão, a data e o valor da 1ª cobrança), ou None para quem
+    não está num teste em andamento."""
+    if not user or (user.get('plano') or 'trial') != 'trial' or not user.get('plano_expira'):
+        return None
+    expira, agora = _utc_sem_fuso(user['plano_expira'])
+    segundos = (expira - agora).total_seconds()
+    if segundos <= 0:
+        return None
+    try:
+        oferta = not _ja_pagou(user['id'])
+    except Exception:
+        oferta = True
+    # O banco grava em UTC; a data mostrada é a de Brasília (emails_funil._data_br)
+    info = {'dias': max(1, math.ceil(segundos / 86400)), 'oferta': oferta,
+            'expira': (expira - _dt.timedelta(hours=3)).strftime('%d/%m')}
+    if user.get('mp_assinatura_status') == 'authorized':
+        inicio = user.get('mp_assinatura_inicio') or expira
+        info['cobranca'] = {'data': (inicio - _dt.timedelta(hours=3)).strftime('%d/%m'),
+                            'valor': _oferta.reais(user.get('mp_assinatura_valor')
+                                                   or MP_PLANOS[_cartao.PLANO]['valor'])}
+    return info
 
 
 def _destino_seguro(url):
@@ -1654,8 +1742,44 @@ def _alvo_pseo(seg_slug, mun_slug):
         return None
     if not combo:
         return None
+    try:
+        contatos = _pseo_dados_combo(combo)['contatos']
+    except Exception:
+        contatos = 0
     return {'seg_slug': seg['slug'], 'mun_slug': mun_slug, 'segmento': seg['label'],
-            'municipio': combo['municipio'], 'uf': combo['uf'], 'n': combo['n']}
+            'municipio': combo['municipio'], 'uf': combo['uf'], 'n': combo['n'],
+            'contatos': contatos, 'combo': combo}
+
+
+def _entregar_primeira_busca(schema, alvo):
+    """Cadastro vindo de uma página de segmento x cidade: grava no painel da
+    conta os contatos que a página prometeu (até 20, primeira_busca.selecionar),
+    da base pública da Receita. Devolve quantos entraram."""
+    if not alvo or not re.match(r'^emp_\d+$', schema or ''):
+        return 0
+    leads = _pseo_contatos(alvo['combo'])
+    if not leads:
+        return 0
+    entrou = 0
+    conn = _conn(schema)
+    try:
+        c = conn.cursor()
+        for lead in leads:
+            c.execute("""INSERT INTO empresas (cnpj, razao_social, nome_fantasia, segmento, porte,
+                             endereco, cidade, estado, telefone, telefone2, email, fonte, score)
+                         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                         ON CONFLICT DO NOTHING RETURNING id""",
+                      (lead['cnpj'], lead['razao_social'], lead['nome_fantasia'], lead['segmento'],
+                       lead['porte'], lead['endereco'], lead['cidade'], lead['estado'],
+                       lead['telefone'], lead['telefone2'], lead['email'], lead['fonte'], 0))
+            entrou += 1 if c.fetchone() else 0
+        c.execute("INSERT INTO logs (tipo, mensagem) VALUES ('busca', %s)",
+                  (f"Primeira busca: {entrou} contatos de {alvo['segmento'].lower()} em "
+                   f"{alvo['municipio']} - {alvo['uf']} da base pública da Receita Federal",))
+        conn.commit()
+    finally:
+        conn.close()
+    return entrou
 
 
 _PADROES_ALVO = ('{seg} {loc} telefone email', 'empresas de {seg} {loc}',
@@ -1718,6 +1842,18 @@ def cadastro():
                     c.execute('UPDATE users SET schema_name=%s WHERE id=%s', (schema, uid))
                     conn.commit()
                     primeiro, ultimo = _toques_do_visitante()
+                    # só os experimentos ligados (o desligado não sorteia ninguém)
+                    experimentos_da_conta = {e: v for e in EXPERIMENTOS
+                                             if (v := variante(e, registrar=False))}
+                    versao_cartao = experimentos_da_conta.get('teste_cartao')
+                    if versao_cartao:
+                        try:
+                            c.execute('UPDATE users SET teste_cartao = %s WHERE id = %s', (versao_cartao, uid))
+                            conn.commit()
+                        except Exception:
+                            conn.rollback()
+                            versao_cartao = None
+                            logger.exception('cadastro: versão do teste com cartão não gravada')
                     indicou = next((q for q in (_quem_indicou((t or {}).get('in'))
                                                 for t in (ultimo, primeiro)) if q and q != uid), None)
                     try:
@@ -1733,7 +1869,7 @@ def cadastro():
                     _evento('signup_completed', uid, alvo=(alvo or {}).get('seg_slug', ''),
                             cidade=(alvo or {}).get('mun_slug', ''), utm_source=utm_source or '',
                             entrada=(primeiro or {}).get('lp', ''), origem=(primeiro or {}).get('ref', ''),
-                            experimentos={e: variante(e, registrar=False) for e in EXPERIMENTOS})
+                            experimentos=experimentos_da_conta)
                     conn.close()
                     conn = None
                     _init_user_schema(schema)
@@ -1763,13 +1899,33 @@ def cadastro():
                                 psycopg2.extras.Json(termos),
                                 psycopg2.extras.Json(estados_atuacao)))
                     conn2.commit()
+                    # Veio do botão "Baixe 20 contatos grátis": a primeira busca
+                    # é entregue aqui, da base pública (ciclo tv-paginas-vendedor)
+                    entregues = 0
+                    if alvo:
+                        try:
+                            entregues = _entregar_primeira_busca(schema, alvo)
+                        except Exception:
+                            logger.exception('cadastro: primeira busca não entregue')
+                        if entregues:
+                            _evento('primeira_busca_entregue', uid, alvo=alvo['seg_slug'],
+                                    cidade=alvo['mun_slug'], contatos=entregues)
                     # Com alvo ou "o que vende" preenchido, o robô já sai buscando
                     # (antes só ligava ao abrir o painel ou salvar a configuração)
                     if termos or segmento:
-                        _ligar_robo_primeira_vez_ao_fundo(schema)
+                        _ligar_robo_primeira_vez_ao_fundo(schema, apos_entrega=bool(entregues))
                     session['user_id'] = uid
                     session['sv'] = 0
                     session['just_registered'] = True
+                    if entregues:
+                        session['primeira_entrega'] = {
+                            'n': entregues, 'segmento': alvo['segmento'],
+                            'municipio': alvo['municipio'], 'uf': alvo['uf']}
+                    if versao_cartao == _cartao.VERSOES[1]:
+                        # versão "com" do teste: cadastra o cartão antes do painel
+                        return redirect(url_for('teste_cartao'))
+                    if entregues:
+                        return redirect(url_for('dashboard'))
                     return redirect(url_for('config_page'))
             except Exception as e:
                 logger.error(f'cadastro: {e}')
@@ -1785,7 +1941,8 @@ def cadastro():
                         conn2.close()
                     except Exception:
                         pass
-    return render_template('register.html', error=error, alvo=alvo, ga_id=GA_MEASUREMENT_ID)
+    return render_template('register.html', error=error, alvo=alvo, ga_id=GA_MEASUREMENT_ID,
+                           exp_cartao=variante('teste_cartao'), cartao=_texto_cartao(None))
 
 
 @app.route('/admin/users')
@@ -3278,7 +3435,6 @@ def admin_indexnow():
 # Rollout gate: nº máx. de páginas de cidade no sitemap/índice (por contagem desc)
 MAX_PSEO_PAGES = int(os.environ.get('MAX_PSEO_PAGES', '10000'))
 PSEO_SITEMAP_CHUNK = 5000
-PSEO_PAGE_SIZE = int(os.environ.get('PSEO_PAGE_SIZE', '50'))
 PSEO_MIN_EMPRESAS = 8       # < 8  -> 404
 PSEO_MIN_INDEX = 15         # 8-14 -> noindex,follow | >= 15 -> indexável
 _PSEO_SQLITE = os.environ.get('PSEO_SQLITE', '')  # SÓ dev local (fallback)
@@ -3531,6 +3687,13 @@ def _pseo_stats(cnae, municipio, uf):
         "WHERE cnae_principal = %s AND municipio = %s AND uf = %s "
         "AND situacao = '02' AND data_abertura >= %s",
         (cnae, municipio, uf, corte5))
+    # Quantas têm telefone ou e-mail na base pública (só a contagem: o
+    # contato em si nunca aparece na página)
+    contato = _pseo_query(
+        "SELECT COUNT(*) AS n FROM empresas_publicas "
+        "WHERE cnae_principal = %s AND municipio = %s AND uf = %s AND situacao = '02' "
+        "AND (COALESCE(telefone, '') <> '' OR COALESCE(email, '') <> '')",
+        (cnae, municipio, uf))
     porte_top = None
     if portes:
         pt = max((p for p in portes if p['porte']), key=lambda p: p['n'],
@@ -3544,31 +3707,123 @@ def _pseo_stats(cnae, municipio, uf):
         'bairro_top': ({'nome': bairros[0]['bairro'], 'n': int(bairros[0]['n'])}
                        if bairros else None),
         'novas_5anos': int(novas[0]['n']) if novas else 0,
+        'com_contato': int(contato[0]['n']) if contato else 0,
     }
 
 
+_PSEO_ORDEM_PORTE = ("CASE porte WHEN '05' THEN 0 WHEN '03' THEN 1 WHEN '01' THEN 2 ELSE 3 END, "
+                     "data_abertura, cnpj_basico")
+
+
+def _pseo_saida():
+    """Chaves de quem pediu para sair das nossas listas (canal_direto)."""
+    if _PSEO_SQLITE or not DATABASE_URL:
+        return frozenset()
+    try:
+        conn = _conn()
+        try:
+            c = conn.cursor()
+            c.execute("SELECT to_regclass('public.prospects_saida') AS t")
+            if not c.fetchone()['t']:
+                return frozenset()
+            c.execute('SELECT chave FROM prospects_saida')
+            return frozenset(r['chave'] for r in c.fetchall())
+        finally:
+            conn.close()
+    except Exception:
+        return frozenset()
+
+
+def _pseo_contatos(combo):
+    """Os contatos que a primeira busca entrega para este segmento x cidade
+    (primeira_busca.selecionar): até 20, sem MEI, sem telefone de contador."""
+    candidatos = _pseo_query(
+        "SELECT cnpj_basico, cnpj, razao_social, nome_fantasia, municipio, uf, bairro, "
+        "cnae_principal, porte, data_abertura, telefone, telefone2, email "
+        "FROM empresas_publicas WHERE cnae_principal = %s AND municipio = %s AND uf = %s "
+        "AND situacao = '02' AND (COALESCE(telefone, '') <> '' OR COALESCE(email, '') <> '') "
+        f"ORDER BY {_PSEO_ORDEM_PORTE} LIMIT %s",
+        (combo['cnae'], combo['municipio_db'], combo['uf'], _primeira_busca.CANDIDATOS))
+    for r in candidatos:
+        r['municipio_exibicao'] = combo['municipio']
+    tels = _primeira_busca.telefones_para_conferir(candidatos)
+    uso = {}
+    if tels:
+        marcas = ', '.join(['%s'] * len(tels))
+        for r in _pseo_query(
+                f"SELECT t, COUNT(*) AS n FROM (SELECT telefone AS t FROM empresas_publicas "
+                f"WHERE telefone IN ({marcas}) UNION ALL SELECT telefone2 AS t FROM empresas_publicas "
+                f"WHERE telefone2 IN ({marcas})) x GROUP BY t", tuple(tels) * 2):
+            uso[r['t']] = int(r['n'])
+        # telefone que a consulta não devolveu (falhou): não dá para garantir que é da empresa
+        if not uso:
+            uso = {t: 2 for t in tels}
+    return _primeira_busca.selecionar(candidatos, uso, _pseo_saida())
+
+
+# Cada página de segmento x cidade junta 6 consultas; a base é congelada (a
+# carga da Receita muda poucas vezes por ano): guarda o resultado por 6 h
+_pseo_pagina_cache = {}
+_PSEO_PAGINA_MAX = 4000
+
+
+def _pseo_dados_combo(combo):
+    """Estatísticas, amostra de nomes e quantos contatos a 1ª busca entrega."""
+    chave = (combo['cnae'], combo['municipio_db'], combo['uf'])
+    item = _pseo_pagina_cache.get(chave)
+    if item and time.time() - item[0] < _PSEO_RECARGA_S:
+        return item[1]
+    stats = _pseo_stats(*chave)
+    linhas = _pseo_query(
+        "SELECT cnpj_basico, razao_social, nome_fantasia, porte, data_abertura "
+        "FROM empresas_publicas WHERE cnae_principal = %s AND municipio = %s AND uf = %s "
+        f"AND situacao = '02' ORDER BY {_PSEO_ORDEM_PORTE} LIMIT 60", chave)
+    dados = {'stats': stats, 'nomes': _primeira_busca.amostra_nomes(linhas),
+             'contatos': len(_pseo_contatos(combo)) if stats['com_contato'] else 0}
+    if len(_pseo_pagina_cache) >= _PSEO_PAGINA_MAX:
+        _pseo_pagina_cache.clear()
+    _pseo_pagina_cache[chave] = (time.time(), dados)
+    return dados
+
+
+def _seg_minusculo(seg):
+    """'Distribuidoras de bebidas' -> 'distribuidoras de bebidas' (TI fica TI)."""
+    rotulo = seg.get('label') or seg['nome']
+    return rotulo[:1].lower() + rotulo[1:]
+
+
 def _pseo_texto(seg, combo, stats, vizinhos):
-    """120-200 palavras com variáveis reais, 4 templates de frase rotacionados
-    por hash do slug (nunca idêntico entre páginas)."""
+    """Texto para quem VENDE para o segmento (ciclo tv-paginas-vendedor,
+    08/12/2026): 120-200 palavras com números reais, 4 versões de cada frase
+    escolhidas pelo hash do slug (nunca igual entre páginas)."""
     h = int(hashlib.md5(
         f"{seg['slug']}|{combo['mun_slug']}".encode()).hexdigest(), 16)
     mun, uf, n = combo['municipio'], combo['uf'], combo['n']
-    nome, label = seg['nome'], seg['label']
+    nome, label = seg['nome'], _seg_minusculo(seg)
 
     intro = [
-        f"{mun} - {uf} concentra {n} empresas ativas de {nome}, segundo os dados abertos do CNPJ da Receita Federal. É um dos mercados mapeados pelo TurboVenda {no_uf(uf)} para quem vende produtos ou serviços a esse segmento e precisa de uma lista confiável para começar a prospectar.",
-        f"Segundo os dados abertos do CNPJ da Receita Federal, existem {n} empresas ativas de {nome} em {mun} - {uf}. A lista completa abaixo vem da base oficial de CNPJs e traz razão social, bairro, porte e ano de abertura de cada uma delas.",
-        f"O mercado de {nome} em {mun} - {uf} soma {n} CNPJs ativos na base oficial da Receita Federal. Para quem prospecta {label.lower()}, é um território {do_uf(uf)} que merece entrar no radar do time comercial — a relação completa está na tabela abaixo.",
-        f"Quem vende para {label.lower()} encontra em {mun} - {uf} um mercado com {n} empresas ativas, conforme os dados públicos do CNPJ da Receita Federal consolidados pelo TurboVenda — cada uma listada abaixo com bairro, porte e ano de abertura.",
+        f"Quem vende para {label} encontra em {mun} - {uf} {n} empresas ativas de {nome}, segundo os dados abertos do CNPJ da Receita Federal. Esta página resume esse mercado para quem vai prospectar: quantas são, quantas têm contato público, o porte e onde ficam.",
+        f"Segundo os dados abertos do CNPJ da Receita Federal, {mun} - {uf} tem {n} empresas ativas de {nome}. Para montar uma lista de prospecção, o que importa é quantas dá para contatar e qual o perfil delas, e é isso que os números abaixo mostram.",
+        f"O mercado de {nome} em {mun} - {uf} soma {n} CNPJs ativos na base oficial da Receita Federal. Para o time comercial que vende para {label}, é um território {do_uf(uf)} com números que ajudam a dimensionar a prospecção antes do primeiro contato.",
+        f"Há {n} empresas ativas de {nome} em {mun} - {uf}, conforme os dados públicos do CNPJ da Receita Federal. Se você vende para {label}, esta é a base para a sua lista de prospecção na cidade: tamanho do mercado, contatos disponíveis e perfil das empresas.",
     ]
+    contato_txts = []
+    if stats.get('com_contato'):
+        cc = stats['com_contato']
+        contato_txts = [
+            f"Dessas, {cc} têm telefone ou e-mail informado no cadastro público, o ponto de partida da abordagem.",
+            f"{cc} delas têm telefone ou e-mail no cadastro da Receita, o que permite começar a prospecção sem garimpo manual.",
+            f"No cadastro público, {cc} empresas trazem telefone ou e-mail, contatos que podem entrar direto na sua lista.",
+            f"Telefone ou e-mail aparece no cadastro de {cc} dessas empresas, um bom volume para a primeira rodada de contatos.",
+        ]
     porte_txts = []
     if stats['porte_top']:
         pl, pn = stats['porte_top']['label'], stats['porte_top']['n']
         porte_txts = [
-            f"O porte predominante é {pl}: são {pn} das {n} empresas do segmento na cidade, o que ajuda a calibrar o discurso comercial e o ticket médio da abordagem.",
-            f"Entre elas, {pn} são classificadas como {pl} — o perfil mais comum do segmento na cidade, um dado útil na hora de definir a proposta de valor.",
-            f"Em porte, destaque para {pl}, com {pn} empresas — informação que vale ouro para segmentar a oferta antes do primeiro contato.",
-            f"A classificação de porte mais frequente é {pl} ({pn} empresas), o que indica o tamanho típico do cliente que você vai encontrar por lá.",
+            f"O porte predominante é {pl}: são {pn} das {n} empresas do segmento na cidade, o que ajuda a calibrar o discurso comercial e o ticket da proposta.",
+            f"Entre elas, {pn} são classificadas como {pl}, o perfil mais comum do segmento na cidade e um dado útil para definir a oferta.",
+            f"Em porte, destaque para {pl}, com {pn} empresas: informação para segmentar a oferta antes do primeiro contato.",
+            f"A classificação de porte mais frequente é {pl} ({pn} empresas), o tamanho típico do cliente que você vai encontrar por lá.",
         ]
     bairro_txts = []
     if stats['bairro_top']:
@@ -3583,28 +3838,30 @@ def _pseo_texto(seg, combo, stats, vizinhos):
     if len(vizinhos) >= 2:
         v1, v2 = vizinhos[0], vizinhos[1]
         viz_txts = [
-            f"Na comparação regional, {v1['municipio']} - {v1['uf']} tem {v1['n']} empresas do mesmo segmento e {v2['municipio']} - {v2['uf']} tem {v2['n']} — ampliar o raio de prospecção pode multiplicar sua lista.",
-            f"Perto dali, o mesmo CNAE soma {v1['n']} empresas em {v1['municipio']} - {v1['uf']} e {v2['n']} em {v2['municipio']} - {v2['uf']}, boas opções para expandir o território.",
+            f"Na comparação regional, {v1['municipio']} - {v1['uf']} tem {v1['n']} empresas do mesmo segmento e {v2['municipio']} - {v2['uf']} tem {v2['n']}: ampliar o raio de prospecção aumenta a lista.",
+            f"Perto dali, o mesmo CNAE soma {v1['n']} empresas em {v1['municipio']} - {v1['uf']} e {v2['n']} em {v2['municipio']} - {v2['uf']}, opções para expandir o território.",
             f"Se a meta pedir volume, vale somar as vizinhas: {v1['municipio']} - {v1['uf']} ({v1['n']} empresas) e {v2['municipio']} - {v2['uf']} ({v2['n']}) no mesmo segmento.",
-            f"Para efeito de comparação, {v1['municipio']} - {v1['uf']} registra {v1['n']} e {v2['municipio']} - {v2['uf']} registra {v2['n']} empresas ativas do mesmo CNAE.",
+            f"Para comparação, {v1['municipio']} - {v1['uf']} registra {v1['n']} e {v2['municipio']} - {v2['uf']} registra {v2['n']} empresas ativas do mesmo CNAE.",
         ]
     fecho = [
-        f"Com o TurboVenda, essas {n} empresas viram uma lista de prospecção com enriquecimento por IA: telefone, e-mail e site localizados em fontes públicas, prontos para a primeira abordagem comercial — sem planilha manual.",
-        f"O TurboVenda transforma esses {n} CNPJs em pipeline de vendas: a IA enriquece cada empresa com contatos de fontes públicas e escreve mensagens personalizadas de abordagem para e-mail e WhatsApp.",
-        f"Em vez de garimpar CNPJ por CNPJ, o TurboVenda entrega essas {n} empresas organizadas em um CRM com Kanban, contatos enriquecidos por IA e mensagens de prospecção prontas para enviar.",
-        f"São {n} oportunidades reais de negócio na cidade — e o TurboVenda automatiza a prospecção de todas elas com IA, do primeiro contato até o agendamento da reunião comercial.",
+        f"No TurboVenda, a lista dessas {n} empresas vira prospecção: os contatos do cadastro público entram no seu painel assim que a conta é criada, e o robô segue buscando site, telefone e o sócio de cada uma.",
+        f"O TurboVenda transforma esses {n} CNPJs em lista de prospecção: entrega os primeiros contatos na criação da conta e escreve a mensagem de abordagem para e-mail e WhatsApp.",
+        f"Em vez de copiar CNPJ por CNPJ, o TurboVenda organiza essas {n} empresas num CRM com funil, contatos de fontes públicas e mensagens de prospecção prontas para revisar e enviar.",
+        f"São {n} empresas que compram de alguém na cidade. O TurboVenda entrega os primeiros contatos na hora e automatiza o resto da prospecção com IA, do primeiro contato ao acompanhamento.",
     ]
 
     partes = [intro[h % 4]]
+    if contato_txts:
+        partes.append(contato_txts[(h // 4) % 4])
     if porte_txts:
-        partes.append(porte_txts[(h // 4) % 4])
+        partes.append(porte_txts[(h // 16) % 4])
     if bairro_txts:
-        partes.append(bairro_txts[(h // 16) % 4])
+        partes.append(bairro_txts[(h // 64) % 4])
     if viz_txts:
-        partes.append(viz_txts[(h // 64) % 4])
-    partes.append(fecho[(h // 256) % 4])
-    # 2 parágrafos: contexto (intro+porte+bairro) e ação (vizinhos+fecho)
-    corte = 3 if len(partes) >= 4 else 2
+        partes.append(viz_txts[(h // 256) % 4])
+    partes.append(fecho[(h // 1024) % 4])
+    # 2 parágrafos: o mercado (intro, contato, porte) e a ação (bairro, vizinhos, fecho)
+    corte = 3 if len(partes) >= 5 else 2
     return [' '.join(partes[:corte]), ' '.join(partes[corte:])]
 
 
@@ -3693,6 +3950,13 @@ def pseo_cnae(cnae_slug):
 
 @app.route('/empresas/<cnae_slug>/<mun_slug>')
 def pseo_cidade(cnae_slug, mun_slug):
+    """Página segmento x cidade para quem VENDE para o segmento (ciclo
+    tv-paginas-vendedor, 08/12/2026): "Lista de [segmento] em [cidade] para
+    prospecção", contagens reais da base pública, amostra só com nomes de
+    empresas (nunca telefone ou e-mail) e o botão "Baixe 20 contatos grátis",
+    que leva ao cadastro com o segmento e a cidade. A URL, o canonical e o
+    sitemap são os de antes; a lista paginada (?pagina=N) saiu e os
+    endereços antigos de paginação voltam (301) para a página da cidade."""
     seg = CNAE_POR_SLUG.get(cnae_slug)
     if not seg:
         return _pseo_404()
@@ -3701,37 +3965,22 @@ def pseo_cidade(cnae_slug, mun_slug):
     # QUALITY GATE: < 8 empresas -> 404
     if not combo or combo['n'] < PSEO_MIN_EMPRESAS:
         return _pseo_404()
+    canonical = f'{_PSEO_BASE}/empresas/{cnae_slug}/{mun_slug}'
+    if 'pagina' in request.args:
+        return redirect(f'/empresas/{cnae_slug}/{mun_slug}', code=301)
     n = combo['n']
     mun, uf = combo['municipio'], combo['uf']
-    mun_db = combo['municipio_db']
-    try:
-        pagina = max(1, int(request.args.get('pagina', 1)))
-    except (TypeError, ValueError):
-        pagina = 1
-    total_paginas = max(1, (n + PSEO_PAGE_SIZE - 1) // PSEO_PAGE_SIZE)
-    if pagina > total_paginas:
-        return _pseo_404()
 
-    rows = _pseo_query(
-        "SELECT razao_social, nome_fantasia, bairro, porte, data_abertura "
-        "FROM empresas_publicas WHERE cnae_principal = %s AND municipio = %s "
-        "AND uf = %s AND situacao = '02' "
-        "ORDER BY COALESCE(razao_social, nome_fantasia, cnpj_basico) "
-        "LIMIT %s OFFSET %s",
-        (combo['cnae'], mun_db, uf, PSEO_PAGE_SIZE,
-         (pagina - 1) * PSEO_PAGE_SIZE))
-    empresas = []
-    for r in rows:
-        empresas.append({
-            'nome': r['razao_social'] or r['nome_fantasia'] or 'Empresa sem razão social divulgada',
-            'fantasia': (r['nome_fantasia']
-                         if r['nome_fantasia'] and r['razao_social'] else None),
-            'bairro': r['bairro'] or '—',
-            'porte': PORTE_LABELS.get(str(r['porte'] or '00'), 'Não informado'),
-            'ano': str(r['data_abertura'])[:4] if r['data_abertura'] else '—',
-        })
+    dados = _pseo_dados_combo(combo)
+    stats, nomes, contatos = dados['stats'], dados['nomes'], dados['contatos']
+    # Posição da cidade no estado e parcela do estado: a estatística que só
+    # esta página tem (junto com contatos, porte, bairro e novas)
+    no_estado = [c for c in agg['por_cnae'][cnae_slug]['cidades'] if c['uf'] == uf]
+    posicao = next((i + 1 for i, c in enumerate(no_estado) if c['mun_slug'] == mun_slug), None)
+    resumo = _primeira_busca.resumo_publico(
+        n, stats['com_contato'], stats['novas_5anos'], stats['porte_top'], stats['bairro_top'],
+        posicao, len(no_estado), sum(c['n'] for c in no_estado))
 
-    stats = _pseo_stats(combo['cnae'], mun_db, uf)
     vizinhos = [c for c in agg['por_cnae'][cnae_slug]['cidades']
                 if c['mun_slug'] != mun_slug and c['uf'] == uf][:2]
     if len(vizinhos) < 2:
@@ -3749,28 +3998,35 @@ def pseo_cidade(cnae_slug, mun_slug):
             links_cnaes.append({**c, 'seg': CNAE_POR_SLUG[c['cnae_slug']]})
     links_cnaes = links_cnaes[:10]
 
-    # FAQ com números reais
+    seg_min = _seg_minusculo(seg)
+    botao = _primeira_busca.texto_botao(contatos)
+    # FAQ com números reais e a resposta de quem quer vender
     cnae_fmt = cnae_formatado(seg['codigo'])
     faq = [
         (f"Quantas empresas de {seg['nome']} existem em {mun}?",
          f"Segundo os dados abertos do CNPJ da Receita Federal, {mun} - {uf} "
          f"tem {n} empresas ativas de {seg['nome']} (CNAE {cnae_fmt}). "
-         f"Dessas, {stats['novas_5anos']} abriram nos últimos 5 anos."),
-        (f"Como conseguir os contatos dessas {n} empresas?",
-         f"Esta página mostra apenas dados cadastrais públicos. No TurboVenda, "
-         f"a IA enriquece cada uma das {n} empresas com telefone, e-mail e site "
-         f"localizados em fontes públicas, e gera mensagens de prospecção "
-         f"personalizadas. O plano grátis inclui 50 leads."),
+         f"Dessas, {stats['novas_5anos']} abriram nos últimos 5 anos e "
+         f"{stats['com_contato']} têm telefone ou e-mail no cadastro público."),
+        (f"Como baixar a lista de {seg_min} em {mun} com telefone e e-mail?",
+         (f"Crie a conta grátis do TurboVenda por esta página: assim que ela é criada, "
+          f"{'os ' + str(contatos) + ' primeiros contatos' if contatos > 1 else 'o primeiro contato'} "
+          f"com telefone ou e-mail ficam no seu painel, prontos para baixar em planilha, "
+          f"e o robô segue buscando site, telefone e o sócio das demais. "
+          if contatos else
+          f"Crie a conta grátis do TurboVenda por esta página: o robô começa a buscar "
+          f"site, telefone, e-mail e o sócio destas {n} empresas assim que a conta é criada. ")
+         + "Esta página mostra só nomes e contagens: telefone e e-mail não são publicados."),
+        ("De onde vêm esses dados?",
+         "Dos dados abertos do CNPJ publicados pela Receita Federal. O TurboVenda "
+         "conta as empresas ativas de cada CNAE por cidade e não publica telefone, "
+         "e-mail nem dados de sócios. Pedidos de remoção ou correção são atendidos "
+         "pela página Sobre os dados."),
     ]
 
-    # Indexação: só tier >= 15 dentro do rollout gate; paginações nunca
-    indexavel = (pagina == 1 and n >= PSEO_MIN_INDEX
-                 and (cnae_slug, mun_slug) in agg['sitemap_set'])
+    # Indexação: só tier >= 15 dentro do rollout gate
+    indexavel = (n >= PSEO_MIN_INDEX and (cnae_slug, mun_slug) in agg['sitemap_set'])
     robots_meta = 'index, follow' if indexavel else 'noindex, follow'
-    # Página 2+ aponta para si mesma (canonical para a 1ª junto de noindex é
-    # sinal misturado; o Google recomenda canonical próprio na paginação)
-    canonical = (f'{_PSEO_BASE}/empresas/{cnae_slug}/{mun_slug}'
-                 + (f'?pagina={pagina}' if pagina > 1 else ''))
 
     # JSON-LD (montado em Python -> sempre parseável)
     ld_breadcrumb = json.dumps({
@@ -3787,16 +4043,16 @@ def pseo_cidade(cnae_slug, mun_slug):
         ]}, ensure_ascii=False)
     ld_itemlist = json.dumps({
         "@context": "https://schema.org", "@type": "ItemList",
-        "name": f"Empresas de {seg['nome']} em {mun} - {uf}",
+        "name": f"Lista de {seg_min} em {mun} - {uf}",
         "numberOfItems": n,
         "itemListElement": [
             {"@type": "ListItem", "position": i + 1,
-             "item": {"@type": "Organization", "name": e['nome'],
+             "item": {"@type": "Organization", "name": nome_emp,
                       "address": {"@type": "PostalAddress",
                                   "addressLocality": mun,
                                   "addressRegion": uf,
                                   "addressCountry": "BR"}}}
-            for i, e in enumerate(empresas[:10])
+            for i, nome_emp in enumerate(nomes[:10])
         ]}, ensure_ascii=False)
     ld_faq = json.dumps({
         "@context": "https://schema.org", "@type": "FAQPage",
@@ -3806,31 +4062,37 @@ def pseo_cidade(cnae_slug, mun_slug):
             for q, a in faq
         ]}, ensure_ascii=False)
 
-    # A frase longa ("Empresas de ... em ...") continua no H1; o título vai
-    # com o nome curto do segmento e a contagem, que é o que diferencia
+    # Título, H1 e descrição na intenção de quem vende (Search Console:
+    # quem chegava procurava UMA empresa e não virava cadastro)
     rotulo = seg.get('label') or seg['nome'].capitalize()
-    pag = f' (pág. {pagina})' if pagina > 1 else ''
-    titulo = _cabe([f"{rotulo} em {mun} - {uf}: {_fmt_n(n)} empresas{pag} | TurboVenda",
-                    f"{rotulo} em {mun} - {uf}: {_fmt_n(n)} empresas{pag}",
-                    f"{rotulo} em {mun} - {uf}: {_fmt_n(n)} ativas{pag}",
-                    f"{rotulo} em {mun} - {uf}{pag}",
-                    f"{rotulo} em {mun}{pag}"])
-    descricao = _cabe([f"Lista com {n} empresas ativas de {seg['nome']} em "
-                       f"{mun} - {uf}, com bairro, porte e ano de abertura. "
-                       f"Dados abertos do CNPJ. Prospecte com IA grátis.",
-                       f"{n} empresas ativas de {seg['nome']} em {mun} - {uf}, "
-                       f"com bairro, porte e ano de abertura. Prospecte grátis.",
-                       f"{n} empresas ativas de {seg['nome']} em {mun} - {uf}, "
-                       f"com dados abertos do CNPJ."], DESCRICAO_MAX)
+    titulo = _cabe([f"Lista de {seg_min} em {mun} - {uf} para prospecção",
+                    f"Lista de {seg_min} em {mun}/{uf} para prospecção",
+                    f"Lista de {seg_min} em {mun} para prospecção",
+                    f"Lista de {seg_min} em {mun} - {uf}",
+                    f"{rotulo} em {mun} - {uf}: lista",
+                    f"{rotulo} em {mun} - {uf}",
+                    f"{rotulo} em {mun}"])
+    h1 = f"Lista de {seg_min} em {mun} - {uf} para prospecção"
+    extra = (f"{_fmt_n(stats['com_contato'])} com telefone ou e-mail. "
+             if stats['com_contato'] else '')
+    oferta_txt = (f"{botao} para prospectar." if contatos
+                  else "Prospecte grátis com o TurboVenda.")
+    descricao = _cabe([f"{_fmt_n(n)} {seg_min} ativas em {mun} - {uf} na Receita Federal. "
+                       f"{extra}{oferta_txt}",
+                       f"{_fmt_n(n)} {seg_min} ativas em {mun} - {uf}. {extra}{oferta_txt}",
+                       f"{_fmt_n(n)} {seg_min} ativas em {mun} - {uf}. {oferta_txt}",
+                       f"Lista de {seg_min} em {mun} - {uf} para prospecção: "
+                       f"{_fmt_n(n)} empresas ativas."], DESCRICAO_MAX)
     cta_url = (f"/cadastro?utm_source=pseo&utm_medium=organic"
                f"&utm_campaign={cnae_slug}-{mun_slug}"
                f"&alvo={cnae_slug}&cidade={mun_slug}")
 
     return render_template('empresas_cidade.html', seg=seg, combo=combo,
-                           n=n, municipio=mun, uf=uf,
-                           uf_nome=UF_NOMES.get(uf, uf),
-                           empresas=empresas, pagina=pagina,
-                           total_paginas=total_paginas, texto=texto,
+                           n=n, municipio=mun, uf=uf, seg_min=seg_min,
+                           uf_nome=UF_NOMES.get(uf, uf), nomes=nomes,
+                           resumo=resumo, contatos=contatos, botao=botao,
+                           limite_entrega=_primeira_busca.LIMITE_ENTREGA,
+                           texto=texto, h1=h1, n_fmt=_fmt_n(n),
                            faq=faq, links_cidades=links_cidades,
                            links_cnaes=links_cnaes, cnae_fmt=cnae_fmt,
                            robots_meta=robots_meta, canonical=canonical,
@@ -4763,11 +5025,13 @@ def trial_expirado():
         if expira >= datetime.now():
             return redirect(url_for('dashboard'))
     # O que a pessoa já tem fica à vista (só nome e cidade dos leads, contato
-    # trancado) com o pagamento ali mesmo: Pix na hora ou cartão
+    # trancado) com o pagamento ali mesmo: Pix na hora ou cartão. Toda página
+    # logada de um teste vencido cai aqui (login_required); 'de' diz de onde.
     schema = user.get('schema_name') or f'emp_{user["id"]}'
+    rota = re.sub(r'[^a-z0-9_]', '', (request.args.get('de') or '').lower())[:40]
     return _tela_pagar(user, request.args.get('plano', 'starter'),
-                       _oferta.token_pagar(app.secret_key, user['id']), 'teste_vencido',
-                       expirado=True, amostra=_amostra_leads(schema))
+                       _oferta.token_pagar(app.secret_key, user['id']), 'vencido',
+                       expirado=True, amostra=_amostra_leads(schema), rota=rota)
 
 
 @app.route('/dashboard')
@@ -4777,15 +5041,7 @@ def dashboard():
     schema = f'emp_{uid}'
     user = get_current_user() or {'id': uid, 'schema_name': schema,
                                    'empresa_nome': '', 'email': ''}
-    # Redirecionar para tela de trial expirado (exceto se veio para upgrade)
-    upgrade_param = request.args.get('upgrade')
-    if (user.get('plano') or 'trial') == 'trial' and user.get('plano_expira'):
-        from datetime import datetime
-        _exp = user['plano_expira']
-        if isinstance(_exp, str):
-            _exp = datetime.fromisoformat(_exp)
-        if _exp < datetime.now() and not upgrade_param:
-            return redirect(url_for('trial_expirado'))
+    # Teste vencido já foi para a tela de planos no login_required
     if not user.get('schema_name'):
         user['schema_name'] = schema
         try:
@@ -4800,6 +5056,9 @@ def dashboard():
     schema = user['schema_name']
     stats = get_stats(schema)
     _ligar_robo_primeira_vez_ao_fundo(schema)
+    # Cadastro pelo botão "Baixe 20 contatos grátis": os contatos já estão aqui
+    entrega = session.pop('primeira_entrega', None)
+    recem_cadastrado = session.pop('just_registered', False) if entrega else False
     # O aviso do worker é para o operador: o cliente não tem como religar o
     # PC com a base, e um "está parado" no painel dele só parece app quebrado
     return render_template('dashboard.html',
@@ -4814,6 +5073,8 @@ def dashboard():
                            color_dim='rgba(99,102,241,.08)',
                            color_bd='rgba(99,102,241,.18)',
                            ga_id=GA_MEASUREMENT_ID,
+                           teste=_info_teste(user), entrega=entrega,
+                           recem_cadastrado=recem_cadastrado,
                            mp_public_key=MP_PUBLIC_KEY)
 
 
@@ -4834,7 +5095,31 @@ def config_page():
                            dominio_ativo=bool(os.environ.get('RESEND_API_KEY')),
                            email_ok=request.args.get('email_ok', ''),
                            email_erro=request.args.get('email_erro', ''),
+                           teste=_info_teste(user),
+                           assinatura=_assinatura_da_tela(user),
                            ga_id=GA_MEASUREMENT_ID)
+
+
+def _assinatura_da_tela(user):
+    """Cartão "Cobrança automática" da configuração, ou None sem assinatura."""
+    if not user or not user.get('mp_assinatura_id'):
+        return None
+    status = user.get('mp_assinatura_status') or 'pending'
+    no_teste = (user.get('plano') or 'trial') == 'trial'
+    valor = _oferta.reais(user.get('mp_assinatura_valor') or MP_PLANOS[_cartao.PLANO]['valor'])
+    data = ''
+    if no_teste and user.get('mp_assinatura_inicio'):
+        data = (user['mp_assinatura_inicio'] - _dt.timedelta(hours=3)).strftime('%d/%m')
+    titulos = {
+        'authorized': ('Ativa.', f'A 1ª cobrança, de {valor}, é em {data}.' if data
+                       else f'O Mercado Pago cobra {valor} por mês no cartão cadastrado.'),
+        'pending': ('Cartão ainda não confirmado.', 'O Mercado Pago não confirmou o cadastro do cartão.'),
+        'paused': ('Pausada no Mercado Pago.', 'Nenhuma cobrança é feita enquanto estiver pausada.'),
+        'cancelled': ('Cancelada.', 'Nenhuma cobrança nova será feita.'),
+    }
+    titulo, detalhe = titulos.get(status, titulos['pending'])
+    return {'titulo': titulo, 'detalhe': detalhe, 'no_teste': no_teste,
+            'ativa': status in ('authorized', 'pending', 'paused')}
 
 
 # =============================================================================
@@ -5090,11 +5375,13 @@ _ligar_em_andamento = set()  # uma tentativa por conta de cada vez
 _ligar_dispensados = set()   # já tem lead ou o robô já rodou: não volta a olhar
 
 
-def _ligar_robo_primeira_vez(schema):
+def _ligar_robo_primeira_vez(schema, apos_entrega=False):
     """Metade de quem se cadastrava nunca recebia um lead: configurava e não
     clicava em "iniciar" (28 das 31 contas sem lead em 05/11/2026). O robô de
     busca liga sozinho na primeira vez. Só em conta sem lead nenhum e cujo
-    robô nunca rodou, para não religar quem desligou de propósito."""
+    robô nunca rodou, para não religar quem desligou de propósito.
+    apos_entrega: a conta acabou de nascer com os contatos da primeira busca
+    (página de segmento x cidade); o robô liga mesmo com esses leads."""
     if (not DATABASE_URL or not re.match(r'^emp_\d+$', schema or '')
             or schema in _ligar_dispensados):
         return False
@@ -5122,7 +5409,7 @@ def _ligar_robo_primeira_vez(schema):
             c.execute('SELECT EXISTS (SELECT 1 FROM empresas) AS leads, '
                       'EXISTS (SELECT 1 FROM logs) AS rodou')
             r = c.fetchone()
-        if r['leads'] or r['rodou']:
+        if (r['leads'] or r['rodou']) and not apos_entrega:
             _ligar_dispensados.add(schema)
             return False
         cfg = get_bot_config(schema)
@@ -5164,10 +5451,10 @@ def _ligar_robo_primeira_vez(schema):
             _ligar_em_andamento.discard(schema)
 
 
-def _ligar_robo_primeira_vez_ao_fundo(schema):
+def _ligar_robo_primeira_vez_ao_fundo(schema, apos_entrega=False):
     # Gerar termos pode levar segundos (IA): não segura a página
     if schema and schema not in _ligar_dispensados and DATABASE_URL:
-        threading.Thread(target=_ligar_robo_primeira_vez, args=(schema,),
+        threading.Thread(target=_ligar_robo_primeira_vez, args=(schema, apos_entrega),
                          daemon=True).start()
 
 
@@ -9923,19 +10210,31 @@ def _mp_dono(pay):
     return uid, plano
 
 
-def _mp_aplicar(pay, uid_esperado=None):
+def _mp_aplicar(pay, uid_esperado=None, assinatura_id=None):
     """Grava o pagamento e, se aprovado, libera o plano UMA vez (aplicado_em).
     Os 30 dias contam do fim do plano pago em vigor (renovação antecipada não
     perde dias) ou de agora, se estava no teste ou vencido. Usado pelo webhook,
-    pela tela do Pix, pela volta do checkout e pela conciliação. → (status, plano)"""
+    pela tela do Pix, pela volta do checkout e pela conciliação. → (status, plano)
+
+    Cobrança da assinatura do teste com cartão (assinatura_cartao.py): o dono
+    e o valor combinado vêm da assinatura gravada na conta (users.mp_assinatura_id),
+    não da metadata, que a cobrança automática não carrega."""
     uid, plano = _mp_dono(pay)
     status = str(pay.get('status') or '')
-    if not uid or (uid_esperado is not None and uid != int(uid_esperado)):
-        return status, None
-    valor = float(pay.get('transaction_amount') or 0)
+    sid = assinatura_id or _cartao.subscription_id(pay)
     conn = _conn()
     try:
         c = conn.cursor()
+        assinatura = None
+        if sid:
+            c.execute('SELECT id, mp_assinatura_valor FROM users WHERE mp_assinatura_id = %s', (str(sid),))
+            r = c.fetchone()
+            if r and (not uid or uid == r['id']):
+                assinatura = {'uid': r['id'], 'valor': r['mp_assinatura_valor'], 'id': str(sid)}
+                uid, plano = r['id'], _cartao.PLANO
+        if not uid or (uid_esperado is not None and uid != int(uid_esperado)):
+            return status, None
+        valor = float(pay.get('transaction_amount') or 0)
         c.execute("""INSERT INTO pagamentos (user_id, mp_payment_id, status, valor, plano)
                      VALUES (%s,%s,%s,%s,%s)
                      ON CONFLICT (mp_payment_id) DO UPDATE SET status = EXCLUDED.status""",
@@ -9946,6 +10245,9 @@ def _mp_aplicar(pay, uid_esperado=None):
             c.execute("""SELECT 1 AS x FROM pagamentos WHERE user_id = %s AND aplicado_em IS NOT NULL
                          AND mp_payment_id <> %s LIMIT 1""", (uid, str(pay.get('id'))))
             minimo = _oferta.valor_minimo(MP_PLANOS[plano]['valor'], pay.get('metadata'), bool(c.fetchone()))
+            if (assinatura and assinatura['valor'] is not None
+                    and _cartao.valor_aceito(valor, assinatura['valor'])):
+                minimo = min(minimo, float(assinatura['valor']) - 0.01)
         if minimo is not None and valor >= minimo:
             c.execute("UPDATE pagamentos SET aplicado_em = NOW() WHERE mp_payment_id = %s "
                       "AND aplicado_em IS NULL RETURNING id", (str(pay.get('id')),))
@@ -9960,8 +10262,13 @@ def _mp_aplicar(pay, uid_esperado=None):
         conn.close()
     if ativou:
         logger.info(f"MP: user {uid} -> plano {plano} (payment {pay.get('id')})")
+        extra = {'assinatura': 1} if assinatura else {}
         _evento('payment_succeeded', uid, plano=plano, valor=valor,
-                metodo=str(pay.get('payment_method_id') or ''), payment_id=str(pay.get('id')))
+                metodo=str(pay.get('payment_method_id') or ''), payment_id=str(pay.get('id')), **extra)
+        if assinatura and valor < MP_PLANOS[plano]['valor'] - 0.01:
+            # 1º mês pela metade feito: as próximas cobranças voltam ao preço cheio
+            threading.Thread(target=_mp_assinatura_preco_cheio, args=(uid, assinatura['id'], plano),
+                             daemon=True).start()
         if _ga4_compra:   # compra no GA4 sai do servidor, nunca do navegador
             threading.Thread(target=_ga4_compra, args=(uid, valor, plano, pay.get('id')), daemon=True).start()
     return status, plano
@@ -10139,9 +10446,16 @@ def _amostra_leads(schema, limite=5):
         return []
 
 
-def _tela_pagar(user, plano_id, token, origem, expirado=False, amostra=None):
-    """Tela única de pagamento: link dos e-mails (sem login), teste vencido e
-    renovação. Pix na hora e cartão pelo checkout do Mercado Pago."""
+def _origem_limpa(valor, padrao=''):
+    """Origem do clique (cabecalho, aha, limite, vencido, email_2dias...):
+    só [a-z0-9_], até 40 caracteres. Vai para paywall_viewed e checkout_started."""
+    return re.sub(r'[^a-z0-9_]', '', str(valor or '').lower())[:40] or padrao
+
+
+def _tela_pagar(user, plano_id, token, origem, expirado=False, amostra=None, rota=''):
+    """Tela única de pagamento: link dos e-mails (sem login), teste vencido,
+    cabeçalho do teste, momento aha, limite de 50 leads e renovação. Pix na
+    hora e cartão pelo checkout do Mercado Pago."""
     if plano_id not in MP_PLANOS:
         plano_id = 'starter'
     schema = user.get('schema_name') or f"emp_{user['id']}"
@@ -10160,10 +10474,15 @@ def _tela_pagar(user, plano_id, token, origem, expirado=False, amostra=None):
     plano_atual = user.get('plano') or 'trial'
     expira = user.get('plano_expira')
     vigente = bool(expira and expira > _dt.datetime.now())
-    _evento('paywall_viewed', user['id'], origem=(origem or 'pagar')[:40], plano=plano_id)
+    props = {'origem': (origem or 'pagar')[:40], 'plano': plano_id}
+    if rota:
+        props['rota'] = rota[:40]
+    _evento('paywall_viewed', user['id'], **props)
     return render_template('pagar.html', token=token, plano=plano_id, precos=precos, primeira=primeira,
                            resumo=resumo, expirado=expirado, amostra=amostra or [], origem=origem,
+                           voltar_painel=(not expirado and session.get('user_id') == user['id']),
                            renovacao=plano_atual in MP_PLANOS, vigente=vigente,
+                           cobranca_auto=user.get('mp_assinatura_status') == 'authorized',
                            garantia_dias=_oferta.GARANTIA_DIAS, marca_cnpj=os.environ.get('MARCA_CNPJ', ''),
                            ga_id=GA_MEASUREMENT_ID)
 
@@ -10171,12 +10490,15 @@ def _tela_pagar(user, plano_id, token, origem, expirado=False, amostra=None):
 @app.route('/pagar/<token>')
 @limiter.limit("30 per minute")
 def pagar(token):
-    """Link de pagamento em 1 clique (e-mails e tela de teste vencido)."""
+    """Link de pagamento em 1 clique (e-mails e tela de teste vencido).
+    Link vencido (mais de 7 dias), do formato antigo ou adulterado: vai para
+    /assinar com o mesmo plano e origem, que pede o login só se precisar."""
     uid = _oferta.uid_do_token(app.secret_key, token)
     user = _usuario_por_id(uid) if uid else None
+    origem = _origem_limpa(request.args.get('origem'))
     if not user:
-        return redirect(url_for('login'))
-    origem = re.sub(r'[^a-z0-9_]', '', (request.args.get('origem') or '').lower())[:40]
+        plano = request.args.get('plano') if request.args.get('plano') in MP_PLANOS else 'starter'
+        return redirect(f'/assinar?plano={plano}' + (f'&origem={origem}' if origem else ''))
     expira = user.get('plano_expira')
     expirado = (user.get('plano') or 'trial') == 'trial' and bool(expira and expira < _dt.datetime.now())
     resp = app.make_response(_tela_pagar(user, request.args.get('plano', 'starter'), token, origem, expirado))
@@ -10202,7 +10524,7 @@ def api_pagar_pix(token):
     d = request.get_json(silent=True) or {}
     plano_id = d.get('plano') if d.get('plano') in MP_PLANOS else 'starter'
     try:
-        http_status, corpo = _mp_criar_pix(user, plano_id, str(d.get('origem') or 'pagar')[:40])
+        http_status, corpo = _mp_criar_pix(user, plano_id, _origem_limpa(d.get('origem'), 'pagar'))
     except Exception:
         logger.exception(request.path)
         return jsonify({'error': 'Erro ao gerar o Pix. Tente de novo em instantes.'}), 500
@@ -10219,7 +10541,7 @@ def api_pagar_cartao(token):
     plano_id = d.get('plano') if d.get('plano') in MP_PLANOS else 'starter'
     try:
         http_status, corpo = _mp_criar_preferencia(
-            user, plano_id, f'{_MP_BASE}/pagamento/{{r}}?t={token}', str(d.get('origem') or 'pagar')[:40])
+            user, plano_id, f'{_MP_BASE}/pagamento/{{r}}?t={token}', _origem_limpa(d.get('origem'), 'pagar'))
     except Exception:
         logger.exception(request.path)
         return jsonify({'error': 'Erro ao abrir o pagamento. Tente de novo em instantes.'}), 500
@@ -10273,6 +10595,19 @@ def api_garantia_devolver():
     pag = _garantia_da_conta(uid)
     if not pag:
         return jsonify({'error': f'A garantia vale para a 1ª compra, até {_oferta.GARANTIA_DIAS} dias depois.'}), 400
+    user = get_current_user() or {}
+    if user.get('mp_assinatura_id') and user.get('mp_assinatura_status') in ('authorized', 'pending', 'paused'):
+        # devolução sem cancelar a assinatura deixaria a cobrança do mês seguinte
+        if not MP_ACCESS_TOKEN or not _mp_assinatura_cancelar(user['mp_assinatura_id']):
+            return jsonify({'error': 'O Mercado Pago não cancelou a cobrança automática agora. Tente de novo.'}), 502
+        _evento('assinatura_cancelada', uid, por='devolucao')
+        conn = _conn()
+        try:
+            c = conn.cursor()
+            c.execute("UPDATE users SET mp_assinatura_status = 'cancelled' WHERE id = %s", (uid,))
+            conn.commit()
+        finally:
+            conn.close()
     if not MP_ACCESS_TOKEN or not _mp_devolver(pag['mp_payment_id']):
         return jsonify({'error': 'O Mercado Pago não aceitou a devolução agora. Tente de novo em alguns minutos.'}), 502
     conn = _conn()
@@ -10362,7 +10697,8 @@ def api_checkout():
         return jsonify({'error': 'Plano inválido'}), 400
     try:
         http_status, corpo = _mp_criar_preferencia(get_current_user(), plano_id,
-                                                   f'{_MP_BASE}/pagamento/{{r}}', 'painel')
+                                                   f'{_MP_BASE}/pagamento/{{r}}',
+                                                   _origem_limpa(data.get('origem'), 'painel'))
     except Exception:
         logger.exception(f'{request.path}')
         return jsonify({'error': 'Erro interno'}), 500
@@ -10394,23 +10730,246 @@ def webhook_mercadopago():
 
     data = request.get_json(silent=True) or {}
     # Formato novo: {"type": "payment", "data": {"id": ...}}; antigo: ?topic=payment&id=...
-    if data.get('type') == 'payment':
-        payment_id = str((data.get('data') or {}).get('id') or '')
-    elif request.args.get('topic') == 'payment' or request.args.get('type') == 'payment':
-        payment_id = request.args.get('data.id') or request.args.get('id') or ''
+    tipo = str(data.get('type') or request.args.get('topic') or request.args.get('type') or '')
+    if data.get('type'):
+        aviso_id = str((data.get('data') or {}).get('id') or '')
     else:
+        aviso_id = str(request.args.get('data.id') or request.args.get('id') or '')
+    if not MP_ACCESS_TOKEN:
         return jsonify({'ok': True})
-    if not payment_id.isdigit() or not MP_ACCESS_TOKEN:
-        return jsonify({'ok': True})
-
     try:
-        pay = _mp_consultar(payment_id)
-        if pay:
-            _mp_aplicar(pay)
+        if tipo == 'payment' and aviso_id.isdigit():
+            pay = _mp_consultar(aviso_id)
+            if pay:
+                _mp_aplicar(pay)
+        elif tipo in ('subscription_preapproval', 'preapproval') and _cartao.id_valido(aviso_id):
+            # teste com cartão: assinatura autorizada, pausada ou cancelada no MP
+            pre = _mp_assinatura_http('GET', f'/preapproval/{aviso_id}')
+            if pre:
+                _mp_assinatura_sincronizar(pre)
+        elif tipo in ('subscription_authorized_payment', 'authorized_payment') and aviso_id.isdigit():
+            # cobrança mensal da assinatura: lê a cobrança e o pagamento no MP
+            cobranca = _mp_assinatura_http('GET', f'/authorized_payments/{aviso_id}')
+            pagamento_id = str(((cobranca or {}).get('payment') or {}).get('id') or '')
+            if cobranca and pagamento_id.isdigit():
+                pay = _mp_consultar(pagamento_id)
+                if pay:
+                    _mp_aplicar(pay, assinatura_id=str(cobranca.get('preapproval_id') or '') or None)
     except Exception:
         logger.exception("Erro no webhook Mercado Pago")
         return jsonify({'error': 'internal'}), 500
 
+    return jsonify({'ok': True})
+
+
+# -----------------------------------------------------------------------------
+# Teste grátis com cartão (experimento teste_cartao; regras em assinatura_cartao.py)
+# Desligado por padrão (EXP_TESTE_CARTAO_PCT=0). O cartão é digitado na página
+# do Mercado Pago (init_point da assinatura), nunca aqui.
+# -----------------------------------------------------------------------------
+
+def _mp_assinatura_http(metodo, caminho, corpo=None):
+    """Chamada à API de assinaturas do Mercado Pago → JSON ou None."""
+    import requests as http
+    cabecalhos = {'Authorization': f'Bearer {MP_ACCESS_TOKEN}', 'Content-Type': 'application/json'}
+    if metodo == 'POST':
+        cabecalhos['X-Idempotency-Key'] = f'assinatura_{secrets.token_hex(12)}'
+    try:
+        r = http.request(metodo, f'https://api.mercadopago.com{caminho}', headers=cabecalhos,
+                         json=corpo, timeout=15)
+    except Exception:
+        logger.exception(f'MP assinatura {metodo} {caminho.split("/")[1]}')
+        return None
+    if r.status_code not in (200, 201):
+        logger.warning(f'MP assinatura {metodo} {caminho.split("/")[1]}: HTTP {r.status_code}')
+        return None
+    try:
+        return r.json()
+    except ValueError:
+        return None
+
+
+def _mp_assinatura_sincronizar(pre, uid_esperado=None):
+    """Grava na conta o estado da assinatura lida no MP. Só reconhece a
+    assinatura que esta conta criou (mp_assinatura_id) e cuja referência é
+    da própria conta. → status gravado ou None."""
+    pid, status = str(pre.get('id') or ''), str(pre.get('status') or '')
+    if not _cartao.id_valido(pid) or status not in _cartao.STATUS_CONHECIDOS:
+        return None
+    uid_ref, _ = _cartao.dono_da_referencia(pre.get('external_reference'))
+    conn = _conn()
+    try:
+        c = conn.cursor()
+        c.execute('SELECT id, mp_assinatura_status, mp_assinatura_autorizada_em, mp_assinatura_valor '
+                  'FROM users WHERE mp_assinatura_id = %s', (pid,))
+        r = c.fetchone()
+        if not r or r['id'] != uid_ref or (uid_esperado is not None and r['id'] != int(uid_esperado)):
+            return None
+        c.execute("""UPDATE users SET mp_assinatura_status = %s,
+                            mp_assinatura_autorizada_em = CASE WHEN %s = 'authorized'
+                                THEN COALESCE(mp_assinatura_autorizada_em, NOW()) ELSE mp_assinatura_autorizada_em END
+                     WHERE id = %s""", (status, status, r['id']))
+        conn.commit()
+    finally:
+        conn.close()
+    if status == 'authorized' and not r['mp_assinatura_autorizada_em']:
+        _evento('assinatura_autorizada', r['id'], plano=_cartao.PLANO,
+                valor=float(r['mp_assinatura_valor'] or 0))
+    elif status == 'cancelled' and r['mp_assinatura_status'] != 'cancelled':
+        _evento('assinatura_cancelada', r['id'], por='mercadopago')
+    return status
+
+
+def _mp_assinatura_preco_cheio(uid, sid, plano):
+    """Depois da 1ª cobrança pela metade, as próximas saem pelo preço cheio.
+    Se o MP recusar, a próxima cobrança sai pela metade de novo (a favor do
+    cliente) e o plano é liberado do mesmo jeito."""
+    valor = MP_PLANOS[plano]['valor']
+    if not _mp_assinatura_http('PUT', f'/preapproval/{sid}', {'auto_recurring': {'transaction_amount': valor}}):
+        logger.warning(f'MP assinatura: preço cheio não gravado (user {uid})')
+        return False
+    conn = _conn()
+    try:
+        c = conn.cursor()
+        c.execute('UPDATE users SET mp_assinatura_valor = %s WHERE id = %s AND mp_assinatura_id = %s',
+                  (valor, uid, sid))
+        conn.commit()
+    finally:
+        conn.close()
+    return True
+
+
+def _pagina_do_mp(url):
+    """init_point devolvido pelo MP: só segue se for página do Mercado Pago."""
+    u = _urlparse(str(url or ''))
+    return u.scheme == 'https' and (u.netloc == 'mercadopago.com.br' or u.netloc.endswith('.mercadopago.com.br')
+                                   or u.netloc.endswith('.mercadopago.com'))
+
+
+def _mp_assinatura_cancelar(sid):
+    """Cancela a assinatura no MP (nenhuma cobrança nova) → True se aceitou."""
+    return bool(_mp_assinatura_http('PUT', f'/preapproval/{sid}', {'status': 'cancelled'}))
+
+
+def _texto_cartao(user):
+    """Valores e data que a tela do cartão e o cadastro mostram (sempre do
+    código: preço do plano e oferta do 1º mês)."""
+    base = MP_PLANOS[_cartao.PLANO]['valor']
+    primeira = True if not user else not _ja_pagou(user['id'])
+    agora = _oferta.preco(base, primeira)
+    data = None
+    if user and user.get('plano_expira'):
+        expira, _ = _utc_sem_fuso(user['plano_expira'])
+        data = (expira - _dt.timedelta(hours=3)).strftime('%d/%m')
+    return {'primeira': _oferta.reais(agora), 'depois': _oferta.reais(base), 'metade': primeira,
+            'data': data, 'dias': TRIAL_DAYS, 'garantia': _oferta.GARANTIA_DIAS}
+
+
+def _depois_do_cartao():
+    """Cartão confirmado: segue o caminho normal do cadastro (painel com a
+    primeira busca ou a configuração do robô)."""
+    if session.get('just_registered') and not session.get('primeira_entrega'):
+        return redirect(url_for('config_page'))
+    return redirect(url_for('dashboard'))
+
+
+@app.route('/teste/cartao')
+@login_required
+def teste_cartao():
+    """Versão "com" do teste: cadastrar o cartão antes de abrir o painel."""
+    user = get_current_user()
+    if not user:
+        return redirect(url_for('login'))
+    if (user.get('teste_cartao') != _cartao.VERSOES[1] or (user.get('plano') or 'trial') != 'trial'
+            or user.get('mp_assinatura_autorizada_em')):
+        return redirect(url_for('dashboard'))
+    if user.get('mp_assinatura_id') and MP_ACCESS_TOKEN:
+        # voltou do Mercado Pago antes do aviso chegar: pergunta direto
+        pre = _mp_assinatura_http('GET', f"/preapproval/{user['mp_assinatura_id']}")
+        if pre and _mp_assinatura_sincronizar(pre, user['id']) == 'authorized':
+            return _depois_do_cartao()
+    _evento('paywall_viewed', user['id'], origem='teste_cartao', plano=_cartao.PLANO)
+    return render_template('teste_cartao.html', user=user, cartao=_texto_cartao(user),
+                           entrega=session.get('primeira_entrega'),
+                           voltou=bool(request.args.get('voltou')), ga_id=GA_MEASUREMENT_ID)
+
+
+@app.route('/teste/cartao/volta')
+@login_required
+def teste_cartao_volta():
+    """back_url da assinatura: confere no MP e segue para o painel (ou de
+    volta à tela do cartão, se ainda não foi autorizada)."""
+    user = get_current_user()
+    pid = request.args.get('preapproval_id') or (user or {}).get('mp_assinatura_id') or ''
+    if user and MP_ACCESS_TOKEN and _cartao.id_valido(pid):
+        pre = _mp_assinatura_http('GET', f'/preapproval/{pid}')
+        if pre and _mp_assinatura_sincronizar(pre, user['id']) == 'authorized':
+            return _depois_do_cartao()
+    return redirect(url_for('teste_cartao', voltou=1))
+
+
+@app.route('/api/teste/cartao', methods=['POST'])
+@limiter.limit("5 per minute")
+@login_required
+def api_teste_cartao():
+    """Cria a assinatura (1ª cobrança no fim do teste) e devolve a página do
+    Mercado Pago onde a pessoa digita o cartão."""
+    user = get_current_user()
+    if (not user or user.get('teste_cartao') != _cartao.VERSOES[1]
+            or (user.get('plano') or 'trial') != 'trial' or user.get('mp_assinatura_autorizada_em')):
+        return jsonify({'error': 'Esta conta não está no teste com cartão.'}), 400
+    if not MP_ACCESS_TOKEN:
+        return jsonify({'error': 'Mercado Pago não configurado'}), 500
+    uid = user['id']
+    if user.get('mp_assinatura_id') and user.get('mp_assinatura_status') == 'pending':
+        pre = _mp_assinatura_http('GET', f"/preapproval/{user['mp_assinatura_id']}")
+        if pre and pre.get('status') == 'pending' and _pagina_do_mp(pre.get('init_point')):
+            _evento('checkout_started', uid, plano=_cartao.PLANO, metodo='assinatura', origem='teste_cartao',
+                    valor=float(user.get('mp_assinatura_valor') or 0))
+            return jsonify({'ok': True, 'init_point': pre['init_point']})
+    valor, _ = _preco_para(uid, _cartao.PLANO)
+    expira, agora = _utc_sem_fuso(user.get('plano_expira'))
+    inicio = _cartao.inicio_cobranca(expira, agora)
+    corpo = _cartao.corpo_assinatura(uid, user['email'], _cartao.PLANO, MP_PLANOS[_cartao.PLANO]['nome'],
+                                     valor, inicio, f'{_MP_BASE}/teste/cartao/volta')
+    _evento('checkout_started', uid, plano=_cartao.PLANO, metodo='assinatura', origem='teste_cartao', valor=valor)
+    pre = _mp_assinatura_http('POST', '/preapproval', corpo)
+    if not pre or not _cartao.id_valido(pre.get('id')) or not _pagina_do_mp(pre.get('init_point')):
+        return jsonify({'error': 'O Mercado Pago não abriu o cadastro do cartão agora. Tente de novo.'}), 502
+    conn = _conn()
+    try:
+        c = conn.cursor()
+        c.execute("""UPDATE users SET mp_assinatura_id = %s, mp_assinatura_status = %s,
+                            mp_assinatura_valor = %s, mp_assinatura_inicio = %s WHERE id = %s""",
+                  (str(pre['id']), str(pre.get('status') or 'pending'), valor, inicio, uid))
+        conn.commit()
+    finally:
+        conn.close()
+    return jsonify({'ok': True, 'init_point': pre['init_point']})
+
+
+@app.route('/api/assinatura/cancelar', methods=['POST'])
+@limiter.limit("5 per minute")
+@login_required
+def api_assinatura_cancelar():
+    """Cancela a cobrança automática no cartão, sem falar com ninguém. No
+    teste, o teste segue até o fim e nada é cobrado; no plano pago, ele vale
+    até o fim do período já pago."""
+    user = get_current_user()
+    sid = (user or {}).get('mp_assinatura_id')
+    if not sid or user.get('mp_assinatura_status') == 'cancelled':
+        return jsonify({'error': 'Não há cobrança automática ativa nesta conta.'}), 400
+    if not MP_ACCESS_TOKEN or not _mp_assinatura_cancelar(sid):
+        return jsonify({'error': 'O Mercado Pago não confirmou o cancelamento agora. Tente de novo.'}), 502
+    conn = _conn()
+    try:
+        c = conn.cursor()
+        c.execute("UPDATE users SET mp_assinatura_status = 'cancelled' WHERE id = %s", (user['id'],))
+        conn.commit()
+    finally:
+        conn.close()
+    _evento('assinatura_cancelada', user['id'], por='cliente',
+            fase='teste' if (user.get('plano') or 'trial') == 'trial' else 'pago')
     return jsonify({'ok': True})
 
 
@@ -10426,7 +10985,8 @@ def api_pagamento_pix():
     if plano_id not in MP_PLANOS:
         return jsonify({'error': 'Plano inválido'}), 400
     try:
-        http_status, corpo = _mp_criar_pix(get_current_user(), plano_id, 'painel')
+        http_status, corpo = _mp_criar_pix(get_current_user(), plano_id,
+                                           _origem_limpa(data.get('origem'), 'painel'))
     except Exception:
         logger.exception(f'{request.path}')
         return jsonify({'error': 'Erro interno'}), 500
@@ -10448,7 +11008,8 @@ def api_pagamento_cartao():
         return jsonify({'error': 'Plano inválido'}), 400
     user = get_current_user()
     valor, primeira = _preco_para(user['id'], plano_id)
-    _evento('checkout_started', user['id'], plano=plano_id, metodo='cartao', valor=valor)
+    origem = _origem_limpa(data.get('origem'), 'painel')
+    _evento('checkout_started', user['id'], plano=plano_id, metodo='cartao', origem=origem, valor=valor)
     card_token = data.get('token', '').strip()
     payment_method = data.get('payment_method_id', 'visa')
     cpf = data.get('cpf', '').replace('.', '').replace('-', '')
@@ -10480,7 +11041,7 @@ def api_pagamento_cartao():
                         'number': cpf,
                     },
                 },
-                'metadata': _mp_metadata(user['id'], plano_id, primeira, 'painel'),
+                'metadata': _mp_metadata(user['id'], plano_id, primeira, origem),
             }, timeout=15)
         pay = r.json()
         status = pay.get('status')
@@ -10566,6 +11127,23 @@ a{{color:#818cf8;text-decoration:none}}
 </div></body></html>'''
 
 
+AHA_CHAMADA_DIAS = 3
+
+
+def _aha_recente(plano, ativo, total_leads, aha_em, agora=None):
+    """Momento aha (1º lead com telefone ou e-mail): a chamada para assinar
+    aparece logo depois dele, por 3 dias, só no teste em andamento. aha_em é
+    gravado de hora em hora (_marcar_aha); até lá, lead na cota já é o aha."""
+    if plano != 'trial' or not ativo or not total_leads:
+        return False
+    if aha_em is None:
+        return True
+    if aha_em.tzinfo is None:
+        aha_em = aha_em.replace(tzinfo=_dt.timezone.utc)
+    agora = agora or _dt.datetime.now(_dt.timezone.utc)
+    return agora - aha_em <= _dt.timedelta(days=AHA_CHAMADA_DIAS)
+
+
 @app.route('/api/meu-plano')
 @login_required
 def api_meu_plano():
@@ -10603,6 +11181,7 @@ def api_meu_plano():
         primeira = False
     precos = {k: _oferta.preco(p['valor'], primeira) for k, p in MP_PLANOS.items()}
     return jsonify({
+        'aha_recente': _aha_recente(plano, ativo, total_leads, user.get('aha_em')),
         'precos': precos,
         'precos_txt': {k: _oferta.reais(v) for k, v in precos.items()},
         'oferta_1o_mes': primeira,
@@ -10614,6 +11193,7 @@ def api_meu_plano():
         'total_leads': total_leads,
         'features': features,
         'trial_expirado': plano == 'trial' and not ativo,
+        'cobranca_auto': user.get('mp_assinatura_status') == 'authorized',
         'indicacao': (f"{APP_URL}/?indica={_codigo_indicacao(session['user_id'])}"
                       if session.get('user_id') else None),
     })
@@ -10792,10 +11372,32 @@ def _quem_indicou(codigo):
 # Experimentos A/B próprios (Fase 6; plano em growth/experimentos.md): uma
 # variável por teste, divisão estável por visitante (cookie tv_vid), exposição
 # gravada só para visita de pessoa (sem robô nem pré-carregamento) e clique
-# pelo data-cta com o sufixo da versão. Quem recusou cookies vê a versão "a".
+# pelo data-cta com o sufixo da versão. Quem recusou cookies vê a 1ª versão.
+# O pseo_cta (botão do topo das páginas segmento × cidade, 30/11 a 08/12/2026)
+# acabou quando a página foi reescrita para quem vende (ação tv-paginas-vendedor).
 EXPERIMENTOS = {
-    'pseo_cta': ('a', 'b'),   # botão do topo das páginas segmento × cidade
+    # teste grátis sem cartão (hoje) x com cartão (ação tv-ab-cartao)
+    'teste_cartao': _cartao.VERSOES,
 }
+
+
+def _alocacao_teste_cartao():
+    """% dos visitantes na versão "com": EXP_TESTE_CARTAO_PCT, padrão 0
+    (desligado). Sem Mercado Pago configurado, sempre desligado."""
+    return _cartao.pct(os.environ.get(_cartao.VARIAVEL_PCT)) if MP_ACCESS_TOKEN else 0
+
+
+# Experimentos com alocação configurável: % na última versão (o resto fica na
+# 1ª). 0 = desligado: ninguém é sorteado, nada é exposto nem atribuído.
+# Sem entrada aqui, divisão igual entre as versões.
+_EXP_ALOCACAO = {'teste_cartao': _alocacao_teste_cartao}
+
+
+def experimento_ligado(exp):
+    if exp not in EXPERIMENTOS:
+        return False
+    alocacao = _EXP_ALOCACAO.get(exp)
+    return alocacao is None or alocacao() > 0
 
 
 def _visitante():
@@ -10809,14 +11411,19 @@ def variante(exp, registrar=True):
     """Versão do visitante neste experimento. registrar=False só consulta
     (ex.: no cadastro, para atribuir a conversão sem contar exposição)."""
     versoes = EXPERIMENTOS.get(exp)
-    if not versoes:
+    if not versoes or not experimento_ligado(exp):
         return None
     if request.cookies.get('tv_consent') == 'rejected':
         v = versoes[0]
     elif not registrar and not request.cookies.get('tv_vid'):
         return None
     else:
-        v = versoes[int(hashlib.sha256(f'{exp}:{_visitante()}'.encode()).hexdigest(), 16) % len(versoes)]
+        balde = int(hashlib.sha256(f'{exp}:{_visitante()}'.encode()).hexdigest(), 16)
+        alocacao = _EXP_ALOCACAO.get(exp)
+        if alocacao:
+            v = versoes[-1] if balde % 100 < alocacao() else versoes[0]
+        else:
+            v = versoes[balde % len(versoes)]
     if registrar:
         if not hasattr(g, 'experimentos'):
             g.experimentos = {}
@@ -11037,7 +11644,7 @@ def api_trafego_evento():
         # no servidor, robô com cara de Chrome ainda era ~93% das exposições
         p = d.get('props') if isinstance(d.get('props'), dict) else {}
         exp, v = str(p.get('exp') or ''), str(p.get('variante') or '')
-        if v in EXPERIMENTOS.get(exp, ()):
+        if v in EXPERIMENTOS.get(exp, ()) and experimento_ligado(exp):
             _evento('experimento_exposto', session.get('user_id'), exp=exp, variante=v,
                     path=str(d.get('path') or '')[:120], js=1)
     elif nome in _crescimento.EVENTOS_NAVEGADOR_CRESCIMENTO and _props_evento_crescimento:

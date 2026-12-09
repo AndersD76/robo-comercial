@@ -56,19 +56,20 @@
         transition:.2s;box-shadow:0 4px 20px rgba(99,102,241,.3);white-space:nowrap}
     .cta-btn:hover{transform:translateY(-2px)}
     h2{font-size:1.25rem;font-weight:800;margin:34px 0 16px}
-    .tbl-wrap{overflow-x:auto;border:1px solid rgba(255,255,255,.07);border-radius:12px}
-    table{width:100%;border-collapse:collapse;font-size:14px;min-width:560px}
-    th{background:#0d1526;text-align:left;padding:12px 14px;color:#94a3b8;font-size:12px;
-        text-transform:uppercase;letter-spacing:.5px}
-    td{padding:11px 14px;border-top:1px solid rgba(255,255,255,.05);color:#e2e8f0}
-    td small{display:block;color:#7a889c}
-    tr:hover td{background:rgba(99,102,241,.04)}
-    .linha-cta td{background:rgba(99,102,241,.1);color:#cbd5e1;font-size:13.5px;text-align:center}
-    .linha-cta a{color:#a5b4fc;font-weight:700;text-decoration:none;margin-left:4px}
-    .pager{display:flex;gap:8px;justify-content:center;margin:22px 0;flex-wrap:wrap}
-    .pager a,.pager span{padding:8px 14px;border-radius:8px;font-size:13px;font-weight:600;
-        text-decoration:none;border:1px solid rgba(255,255,255,.08);color:#94a3b8}
-    .pager .atual{background:#6366f1;color:#fff;border-color:#6366f1}
+    .cta-texto{flex:1;min-width:240px}
+    .cta-texto strong{display:block;color:#f1f5f9;font-size:15px;margin-bottom:6px}
+    .cta-texto p{color:#cbd5e1;font-size:14px;line-height:1.6}
+    .cta-topo .cta-btn{font-size:16px;padding:14px 28px}
+    .numeros{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
+    .numero{background:#0d1526;border:1px solid rgba(255,255,255,.07);border-radius:12px;padding:16px}
+    .numero b{display:block;font-size:1.6rem;font-weight:900;color:#a5b4fc;letter-spacing:-.5px;margin-bottom:4px}
+    .numero span{color:#cbd5e1;font-size:13.5px;line-height:1.5}
+    .intro{margin-top:26px}
+    .amostra{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px}
+    .amostra li{background:#0d1526;border:1px solid rgba(255,255,255,.06);border-radius:10px;
+        padding:11px 14px;color:#e2e8f0;font-size:14px;overflow-wrap:anywhere}
+    .amostra-nota{color:#94a3b8;font-size:13.5px;line-height:1.7;margin-top:12px}
+    .amostra-nota a{color:#a5b4fc;font-weight:700;text-decoration:none}
     .faq-item{background:#0d1526;border:1px solid rgba(255,255,255,.06);border-radius:12px;
         padding:20px 24px;margin-bottom:12px}
     .faq-item h3{font-size:15px;font-weight:700;margin-bottom:8px;color:#f1f5f9}
@@ -91,6 +92,8 @@
       .nav-links a:not(.btn-nav){display:none}
       h1{font-size:1.4rem}
       .wrap{padding:90px 16px 30px}
+      .cta-btn,.cta-topo .cta-btn{width:100%;text-align:center;white-space:normal}
+      .numero b{font-size:1.35rem}
     }
   </style>
 </head>
@@ -117,8 +120,36 @@
     <a href="/empresas/{{ seg.slug }}/estado/{{ uf|lower }}">{{ uf_nome }}</a> › {{ municipio }}
   </div>
 
-  <h1>Empresas de {{ seg.nome }} em {{ municipio }} - {{ uf }} ({{ n }} ativas)</h1>
-  <p class="meta-line">CNAE {{ cnae_fmt }} · {{ uf_nome }} · Fonte: dados abertos do CNPJ (Receita Federal)</p>
+  <h1>{{ h1 }}</h1>
+  <p class="meta-line">{{ n_fmt }} empresas ativas · CNAE {{ cnae_fmt }} · {{ uf_nome }} · Fonte: dados abertos do CNPJ (Receita Federal)</p>
+
+  {# teste com cartão ligado e visitante na versão "com": nada de prometer "sem cartão" #}
+  {% set sem_cartao = 'Cancele quando quiser.' if variante('teste_cartao') == 'com' else 'Sem cartão.' %}
+  <div class="cta-box cta-topo">
+    <div class="cta-texto">
+      <strong>Você vende para {{ seg_min }} em {{ municipio }}?</strong>
+      {% if contatos %}
+      <p>Crie a conta grátis e {% if contatos > 1 %}os {{ contatos }} primeiros contatos{% else %}o primeiro contato{% endif %} com telefone ou e-mail
+         destas empresas já {% if contatos > 1 %}ficam{% else %}fica{% endif %} no seu painel, prontos para baixar em planilha. Depois, o robô segue
+         buscando site, telefone e o sócio das demais. {{ sem_cartao }}</p>
+      {% else %}
+      <p>Crie a conta grátis e o robô começa a buscar site, telefone, e-mail e o sócio destas
+         {{ n }} empresas assim que a conta é criada. {{ sem_cartao }}</p>
+      {% endif %}
+    </div>
+    <a href="{{ cta_url }}" class="cta-btn" data-cta="pseo-baixe-topo"
+       onclick="if(typeof gtag==='function')gtag('event','pseo_cta_click',{cnae_slug:'{{ seg.slug }}',cidade:'{{ combo.mun_slug }}',empresas:{{ n }}})">{{ botao }}</a>
+  </div>
+
+  <h2>O mercado em números</h2>
+  <div class="numeros">
+    <div class="numero"><b>{{ n_fmt }}</b><span>empresas ativas de {{ seg.nome }} em {{ municipio }}</span></div>
+    {% if resumo.com_contato %}<div class="numero"><b>{{ resumo.com_contato }}</b><span>com telefone ou e-mail no cadastro público ({{ resumo.pct_contato }}%)</span></div>{% endif %}
+    <div class="numero"><b>{{ resumo.novas_5anos }}</b><span>abertas nos últimos 5 anos ({{ resumo.pct_novas }}%)</span></div>
+    {% if resumo.porte_top %}<div class="numero"><b>{{ resumo.pct_porte }}%</b><span>são {{ resumo.porte_top.label }}, o porte mais comum ({{ resumo.porte_top.n }} empresas)</span></div>{% endif %}
+    {% if resumo.posicao_uf %}<div class="numero"><b>{{ resumo.posicao_uf }}ª</b><span>cidade {{ do_uf(uf) }} em {{ seg_min }}, entre {{ resumo.cidades_uf }} ({{ resumo.pct_uf }}% das empresas do estado)</span></div>{% endif %}
+    {% if resumo.bairro_top %}<div class="numero"><b>{{ resumo.bairro_top.n }}</b><span>no bairro {{ resumo.bairro_top.nome }}, o que mais concentra o segmento</span></div>{% endif %}
+  </div>
 
   <div class="intro">
     {% for p in texto %}
@@ -126,53 +157,15 @@
     {% endfor %}
   </div>
 
-  <div class="cta-box">
-    <p><strong>Você vende para {{ seg.label|lower }}?</strong><br>
-       O robô do TurboVenda busca telefone, e-mail e o sócio de cada uma dessas {{ n }} empresas
-       de {{ municipio }} e escreve a primeira mensagem. Teste grátis com 50, sem cartão.</p>
-    {% set v_cta = variante('pseo_cta') %}
-    <a href="{{ cta_url }}" class="cta-btn" data-cta="pseo-topo-{{ v_cta }}"
-       onclick="if(typeof gtag==='function')gtag('event','pseo_cta_click',{cnae_slug:'{{ seg.slug }}',cidade:'{{ combo.mun_slug }}',empresas:{{ n }}})">
-      {% if v_cta == 'b' %}Buscar telefone e e-mail destas empresas{% else %}Quero o contato dessas empresas{% endif %}
-    </a>
-    <script>window.addEventListener('load',function(){try{if(window.tvEvento)tvEvento('experimento_exposto',{exp:'pseo_cta',variante:'{{ v_cta }}'});}catch(e){}});</script>
-  </div>
-
-  <h2>Lista de empresas de {{ seg.nome }} em {{ municipio }}{% if total_paginas > 1 %} (página {{ pagina }} de {{ total_paginas }}){% endif %}</h2>
-  <div class="tbl-wrap">
-    <table>
-      <thead>
-        <tr><th>Empresa</th><th>Bairro</th><th>Porte</th><th>Abertura</th></tr>
-      </thead>
-      <tbody>
-        {% for e in empresas %}
-        <tr>
-          <td>{{ e.nome }}{% if e.fantasia %}<small>{{ e.fantasia }}</small>{% endif %}</td>
-          <td>{{ e.bairro }}</td>
-          <td>{{ e.porte }}</td>
-          <td>{{ e.ano }}</td>
-        </tr>
-        {% if loop.index == 10 and not loop.last %}
-        <tr class="linha-cta"><td colspan="4">
-          Telefone, e-mail e sócio destas empresas:
-          <a href="{{ cta_url }}" data-cta="pseo-tabela">ver grátis no TurboVenda →</a>
-        </td></tr>
-        {% endif %}
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-
-  {% if total_paginas > 1 %}
-  <div class="pager">
-    {% if pagina > 1 %}<a href="?pagina={{ pagina - 1 }}" rel="prev">‹ Anterior</a>{% endif %}
-    {% for p in range(1, total_paginas + 1) %}
-      {% if p == pagina %}<span class="atual">{{ p }}</span>
-      {% elif p == 1 %}<a href="/empresas/{{ seg.slug }}/{{ combo.mun_slug }}">1</a>
-      {% else %}<a href="?pagina={{ p }}">{{ p }}</a>{% endif %}
-    {% endfor %}
-    {% if pagina < total_paginas %}<a href="?pagina={{ pagina + 1 }}" rel="next">Próxima ›</a>{% endif %}
-  </div>
+  {% if nomes %}
+  <h2>Algumas das {{ n_fmt }} empresas da lista</h2>
+  <ul class="amostra" aria-label="Amostra de nomes de empresas">
+    {% for nome in nomes %}<li>{{ nome }}</li>{% endfor %}
+  </ul>
+  <p class="amostra-nota">Amostra com {{ nomes|length }} nomes, das empresas maiores e mais antigas do segmento na cidade.
+    Telefone e e-mail não são publicados nesta página: {% if contatos %}os contatos ficam no seu painel do TurboVenda.
+    <a href="{{ cta_url }}" data-cta="pseo-baixe-amostra">{{ botao }} →</a>{% else %}o robô do TurboVenda busca os contatos depois do cadastro.
+    <a href="{{ cta_url }}" data-cta="pseo-baixe-amostra">Testar grátis →</a>{% endif %}</p>
   {% endif %}
 
   <h2>Perguntas frequentes</h2>
@@ -207,10 +200,12 @@
     <a href="/ferramentas/lista-de-empresas?segmento={{ seg.slug }}&cidade={{ municipio|urlencode }}&uf={{ uf }}">Perfil destas empresas (porte, abertura, bairros)</a>
   </div>
 
-  <div style="margin:32px 0;padding:20px;background:rgba(99,102,241,.08);border-radius:12px;border:1px solid rgba(99,102,241,.15)">
-    <h3 style="font-size:15px;margin-bottom:8px;color:#a5b4fc">Vende para {{ seg.label|lower }} em {{ municipio }}?</h3>
-    <p style="font-size:13px;color:#94a3b8;margin-bottom:12px">Crie a conta e o robô já começa por estas {{ n }} empresas: encontra telefone, e-mail e o sócio, escreve a abordagem e organiza tudo no CRM.</p>
-    <a href="{{ cta_url }}" data-cta="pseo-rodape" style="display:inline-block;padding:8px 20px;background:#6366f1;color:#fff;border-radius:8px;text-decoration:none;font-size:13px;font-weight:600">Testar grátis com estas empresas</a>
+  <div class="cta-box">
+    <div class="cta-texto">
+      <strong>Monte sua lista de {{ seg_min }} em {{ municipio }}</strong>
+      <p>Teste grátis com até 50 leads. {{ sem_cartao }} {% if contatos %}{% if contatos > 1 %}Os {{ contatos }} primeiros contatos chegam{% else %}O primeiro contato chega{% endif %} na criação da conta; o robô escreve a mensagem de abordagem e organiza tudo no CRM.{% else %}O robô busca os contatos, escreve a mensagem de abordagem e organiza tudo no CRM.{% endif %}</p>
+    </div>
+    <a href="{{ cta_url }}" class="cta-btn" data-cta="pseo-rodape">{{ botao }}</a>
   </div>
 
   <div style="margin:24px 0">
@@ -225,8 +220,8 @@
 
   <p class="fonte">
     Fonte: dados abertos do CNPJ — Receita Federal do Brasil. Esta página exibe apenas
-    dados cadastrais públicos (razão social, bairro, CNAE, porte e data de abertura).
-    Não publicamos telefone, e-mail ou dados de sócios.
+    contagens e nomes de empresas. Não publicamos telefone, e-mail ou dados de sócios, e
+    empresário individual (MEI) fica fora da amostra.
     <a href="/empresas/sobre-os-dados">Sobre os dados e pedidos de remoção</a>.
   </p>
 </div>

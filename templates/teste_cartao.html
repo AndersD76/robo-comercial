@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Comece seu teste grátis — TurboVenda</title>
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" href="/static/favicon-96.png" type="image/png" sizes="96x96">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+{% include '_analytics.html' %}
+{% include '_fontes.html' %}
+  <link rel="stylesheet" href="/static/tokens.css">
+  <link rel="stylesheet" href="/static/components.css">
+  {% include '_icones.html' %}
+  {# Teste grátis com cartão (experimento teste_cartao; assinatura_cartao.py).
+     Mesma cara da tela de planos (pagar.html). O cartão é digitado na página
+     do Mercado Pago; aqui só a regra da cobrança, com valores do código. #}
+  <style>
+    *,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
+    body{font-family:'Inter',sans-serif;background:#060b18;color:#f1f5f9;min-height:100vh;padding:32px 16px 48px}
+    .wrap{max-width:560px;margin:0 auto}
+    .marca{color:#818cf8;font-weight:800;font-size:18px;display:block;text-decoration:none;margin-bottom:20px}
+    .card{background:#0d1526;border:1px solid rgba(255,255,255,.08);border-radius:18px;padding:28px 24px;margin-bottom:16px}
+    h1{font-size:23px;font-weight:800;line-height:1.3;letter-spacing:-.4px;margin-bottom:10px}
+    .sub{color:#94a3b8;font-size:15px;line-height:1.6}
+    .sub strong{color:#e2e8f0}
+    .entrega{display:flex;gap:10px;align-items:flex-start;background:rgba(34,197,94,.06);border:1px solid rgba(34,197,94,.2);border-radius:14px;padding:12px 14px;margin-top:16px;font-size:14px;line-height:1.55;color:#cbd5e1}
+    .entrega i{color:#4ade80;margin-top:3px}
+    .regras{list-style:none;margin:18px 0 20px}
+    .regras li{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.06);font-size:15px;line-height:1.55;color:#cbd5e1}
+    .regras li:last-child{border-bottom:none}
+    .regras i{color:#a5b4fc;width:18px;text-align:center;margin-top:4px}
+    .regras strong{color:#f1f5f9}
+    .btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;border:none;border-radius:12px;padding:16px;font-size:16px;font-weight:700;cursor:pointer;font-family:inherit;text-decoration:none}
+    .btn-principal{background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff}
+    .btn-principal:focus-visible{outline:2px solid #a5b4fc;outline-offset:3px}
+    .btn:disabled{opacity:.6;cursor:wait}
+    .alt{text-align:center;font-size:14px;color:#94a3b8;margin-top:14px;line-height:1.6}
+    .alt a{color:#a5b4fc;text-decoration:none}
+    .alt a:hover{text-decoration:underline}
+    .erro{color:#f87171;font-size:14px;margin-top:10px}
+    .espera{color:#fbbf24;font-size:14px;margin-top:12px;line-height:1.5}
+    .seguro{text-align:center;font-size:12px;color:#94a3b8;margin-top:14px;line-height:1.6}
+    .rodape{text-align:center;font-size:12px;color:#94a3b8;line-height:1.7}
+    .rodape a{color:#a5b4fc;text-decoration:none}
+    @media (max-width:420px){.card{padding:22px 16px}h1{font-size:21px}}
+  </style>
+</head>
+<body>
+<main class="wrap" id="main">
+  <a href="/" class="marca">TurboVenda</a>
+
+  <section class="card" aria-labelledby="t-cartao">
+    <h1 id="t-cartao">Falta um passo para o seu teste grátis começar</h1>
+    <p class="sub">Cadastre um cartão no Mercado Pago e use o TurboVenda por <strong>{{ cartao.dias }} dias sem pagar nada</strong>.</p>
+
+    {% if entrega %}
+    <div class="entrega"><i class="fa fa-circle-check" aria-hidden="true"></i>
+      <div>Sua primeira busca já está pronta: {{ entrega.n }} contato{% if entrega.n != 1 %}s{% endif %} de {{ entrega.segmento|lower }} em {{ entrega.municipio }} - {{ entrega.uf }} esperam no painel.</div>
+    </div>
+    {% endif %}
+
+    <ul class="regras">
+      <li><i class="fa fa-gift" aria-hidden="true"></i><div><strong>{{ cartao.dias }} dias grátis{% if cartao.data %}, até {{ cartao.data }}{% endif %}.</strong> Até 50 leads com contato no teste.</div></li>
+      <li><i class="fa fa-calendar-check" aria-hidden="true"></i><div>A <strong>1ª cobrança, de {{ cartao.primeira }}</strong>{% if cartao.metade %} (Starter com 50% no 1º mês){% endif %}, só acontece no fim do teste{% if cartao.data %}, em {{ cartao.data }}{% endif %}. Depois, {{ cartao.depois }} por mês no mesmo cartão.</div></li>
+      <li><i class="fa fa-ban" aria-hidden="true"></i><div><strong>Cancele quando quiser</strong> em Configurações, no painel, sem falar com ninguém. Cancelando antes do fim do teste, nada é cobrado.</div></li>
+      <li><i class="fa fa-shield-halved" aria-hidden="true"></i><div>Garantia de {{ cartao.garantia }} dias depois da 1ª cobrança: o botão "Pedir devolução" fica no painel.</div></li>
+    </ul>
+
+    <button class="btn btn-principal" id="b-cartao" type="button" data-cta="teste-cartao-cadastrar">
+      <i class="fa fa-credit-card" aria-hidden="true"></i> Cadastrar o cartão no Mercado Pago</button>
+    <div id="erro" class="erro" role="alert"></div>
+    {% if voltou %}
+    <p class="espera" role="status"><i class="fa fa-spinner fa-spin" aria-hidden="true"></i> O Mercado Pago ainda não confirmou o cartão. Se você terminou o cadastro, <a href="/teste/cartao" style="color:#fbbf24">atualize esta página</a> em alguns segundos.</p>
+    {% endif %}
+    <p class="seguro"><i class="fa fa-lock" aria-hidden="true"></i> O número do cartão é digitado na página do Mercado Pago. O TurboVenda não vê nem guarda esse número.</p>
+    <p class="alt">Prefere pagar agora, sem cobrança automática? <a href="/assinar?plano=starter&amp;origem=teste_cartao" data-cta="teste-cartao-pix">Ver os planos com Pix</a></p>
+  </section>
+
+  <p class="rodape"><a href="/termos">Termos</a> · <a href="/privacidade">Privacidade</a> · <a href="/logout">Sair</a></p>
+</main>
+<script>
+(function(){
+  var b = document.getElementById('b-cartao'), erro = document.getElementById('erro');
+  b.addEventListener('click', function(){
+    b.disabled = true; erro.textContent = '';
+    fetch('/api/teste/cartao', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'})
+      .then(function(r){ return r.json().catch(function(){ return {error: 'Erro de conexão'}; }); })
+      .then(function(d){
+        if (d.ok && d.init_point) { location.href = d.init_point; return; }
+        b.disabled = false; erro.textContent = d.error || 'Não deu para abrir o Mercado Pago agora. Tente de novo.';
+      }).catch(function(){ b.disabled = false; erro.textContent = 'Erro de conexão. Tente de novo.'; });
+  });
+})();
+</script>
+</body>
+</html>

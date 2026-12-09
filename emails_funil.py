@@ -64,6 +64,11 @@ MIGRACOES = [
     'ALTER TABLE users ADD COLUMN IF NOT EXISTS depoimento_pedido_em TIMESTAMP',
     'ALTER TABLE users ADD COLUMN IF NOT EXISTS reativa1_em TIMESTAMP',
     'ALTER TABLE users ADD COLUMN IF NOT EXISTS reativa2_em TIMESTAMP',
+    # teste com cartão (assinatura_cartao.py): quem tem a cobrança automática
+    # autorizada recebe o aviso da cobrança, não o "assine agora"
+    'ALTER TABLE users ADD COLUMN IF NOT EXISTS mp_assinatura_status TEXT',
+    'ALTER TABLE users ADD COLUMN IF NOT EXISTS mp_assinatura_valor NUMERIC(10,2)',
+    'ALTER TABLE users ADD COLUMN IF NOT EXISTS mp_assinatura_inicio TIMESTAMP',
 ]
 DIAS_AVISO_RENOVACAO = 3
 # Reativação de quem testou, tem leads salvos e nunca pagou
@@ -126,6 +131,14 @@ def _oferta_txt(preco):
 
 def _pagar(url_pagar, app_url):
     return url_pagar or f'{app_url}/assinar'
+
+
+def _validade_link(url_pagar):
+    """O botão abre o pagamento sem login por 7 dias (oferta.token_pagar)."""
+    if url_pagar and '/pagar/' in url_pagar:
+        return (f'O botão abre o pagamento da sua conta sem pedir senha por '
+                f'{_oferta.VALIDADE_LINK_DIAS} dias; depois disso, ele pede o login.')
+    return ''
 
 
 def _numeros(r):
@@ -218,7 +231,26 @@ def email_2dias(empresa, r, expira, app_url, preco, url_pagar=None):
         'Depois dessa data o robô para de buscar. O que ele já encontrou continua salvo.',
         f'Assinando agora, o {_oferta_txt(preco)}.',
     ], f'Assinar por {_reais(_oferta.preco(preco, True))} no 1º mês', _pagar(url_pagar, app_url),
-        f'Pix ou cartão. Garantia de {_oferta.GARANTIA_DIAS} dias e sem renovação automática.')
+        f'Pix ou cartão. Garantia de {_oferta.GARANTIA_DIAS} dias e sem renovação automática. '
+        f'{_validade_link(url_pagar)}')
+    return assunto, html
+
+
+def email_cobranca_cartao(empresa, r, inicio, valor, preco, app_url):
+    """Teste com cartão: aviso, 2 dias antes, da 1ª cobrança automática."""
+    assunto = f'Seu teste do TurboVenda acaba em 2 dias: 1ª cobrança em {_data_br(inicio)}'
+    achados = (f'Até agora o robô encontrou {_numeros(r)}.' if r['validos']
+               else 'Seu robô ainda não trouxe leads. Confira a configuração no painel.')
+    depois = (f' Depois, {_reais(preco)} por mês no mesmo cartão.'
+              if float(valor) < float(preco) - 0.01 else ' E assim todo mês, no mesmo cartão.')
+    html = _layout(empresa, [
+        f'Seu teste grátis vai até <strong>{_data_br(inicio)}</strong>. {achados}',
+        f'Nesse dia o Mercado Pago faz a 1ª cobrança da assinatura Starter no cartão que você '
+        f'cadastrou: <strong>{_reais(float(valor))}</strong>.{depois}',
+        'Não quer continuar? Cancele em Configurações, no painel, antes dessa data e nada é cobrado.',
+    ], 'Ver ou cancelar a cobrança', f'{app_url}/configurar#assinatura',
+        f'Garantia de {_oferta.GARANTIA_DIAS} dias depois da 1ª cobrança: o botão "Pedir devolução" '
+        f'fica no painel.')
     return assunto, html
 
 
@@ -234,7 +266,8 @@ def email_acabou(empresa, r, expira, app_url, preco, url_pagar=None):
         primeiro,
         f'Para voltar a buscar, assine o Starter: {_oferta_txt(preco)}, até 500 leads por mês.',
     ], 'Pagar com Pix e continuar', _pagar(url_pagar, app_url),
-        f'Também aceitamos cartão. Garantia de {_oferta.GARANTIA_DIAS} dias e sem renovação automática.')
+        f'Também aceitamos cartão. Garantia de {_oferta.GARANTIA_DIAS} dias e sem renovação automática. '
+        f'{_validade_link(url_pagar)}')
     return assunto, html
 
 
@@ -411,7 +444,8 @@ def rodar(conn, enviar, app_url, preco, agora=None, descadastro=None, link_pagar
     cur.execute('SELECT NOW()::timestamp AS agora')
     agora = agora or cur.fetchone()['agora']
     cur.execute(f"""SELECT id, email, empresa_nome, schema_name, plano_expira, criado_em,
-                           funil_ultimo_email_em, {', '.join(COLUNA.values())}
+                           funil_ultimo_email_em, mp_assinatura_status, mp_assinatura_valor,
+                           mp_assinatura_inicio, {', '.join(COLUNA.values())}
                     FROM users
                     WHERE plano = 'trial' AND ativo = TRUE AND plano_expira IS NOT NULL
                       AND plano_expira > %s AND emails_marketing_off IS NOT TRUE
@@ -429,6 +463,11 @@ def rodar(conn, enviar, app_url, preco, agora=None, descadastro=None, link_pagar
         etapa = _etapa_devida(u, r, agora)
         if not etapa:
             continue
+        # Teste com cartão autorizado: a cobrança é automática. "Assine agora"
+        # e "acabou" não servem; o de 2 dias vira o aviso da cobrança.
+        cartao = u.get('mp_assinatura_status') == 'authorized'
+        if cartao and etapa in ('acabou', 'cota'):
+            continue
         # Mandar o mais urgente torna os de baixo obsoletos: quem já soube que
         # o teste acabou não precisa saber depois que os leads chegaram
         marcar = ETAPAS[ETAPAS.index(etapa):]
@@ -440,8 +479,13 @@ def rodar(conn, enviar, app_url, preco, agora=None, descadastro=None, link_pagar
             conn.commit()
             continue   # outra passada (deploy sobreposto) já pegou
         conn.commit()
-        assunto, html = MODELOS[etapa](u['empresa_nome'], r, u['plano_expira'], app_url, preco,
-                                       url_pagar=link_pagar(u['id'], etapa) if link_pagar else None)
+        if cartao and etapa == '2dias':
+            assunto, html = email_cobranca_cartao(u['empresa_nome'], r,
+                                                  u.get('mp_assinatura_inicio') or u['plano_expira'],
+                                                  u.get('mp_assinatura_valor') or preco, preco, app_url)
+        else:
+            assunto, html = MODELOS[etapa](u['empresa_nome'], r, u['plano_expira'], app_url, preco,
+                                           url_pagar=link_pagar(u['id'], etapa) if link_pagar else None)
         html = _com_descadastro(html, descadastro(u['id']) if descadastro else None)
         if enviar(u['email'], assunto, html):
             resultado[etapa] += 1
@@ -514,13 +558,15 @@ def rodar_pagantes(conn, enviar, app_url, precos, agora=None, descadastro=None, 
     res = {'renova': 0, 'vencido': 0, 'pix': 0, 'falhas': 0}
 
     cur.execute("""SELECT id, email, empresa_nome, schema_name, plano, plano_expira,
-                          renovacao_aviso_para, renovacao_vencido_para
+                          renovacao_aviso_para, renovacao_vencido_para, mp_assinatura_status
                    FROM users WHERE plano IN ('starter', 'pro') AND ativo = TRUE
                      AND plano_expira BETWEEN %s AND %s ORDER BY id""",
                 (agora - timedelta(days=3), agora + timedelta(days=DIAS_AVISO_RENOVACAO)))
     for u in cur.fetchall():
         if not _EMAIL_OK.match(u['email'] or ''):
             continue
+        if u.get('mp_assinatura_status') == 'authorized':
+            continue   # cobrança automática no cartão: não há o que renovar à mão
         vencido = u['plano_expira'] <= agora
         coluna = 'renovacao_vencido_para' if vencido else 'renovacao_aviso_para'
         if u[coluna] == u['plano_expira']:
@@ -650,7 +696,7 @@ def rodar_reativacao(conn, enviar, app_url, preco, agora=None, descadastro=None,
     cur.execute('SELECT NOW()::timestamp AS agora')
     agora = agora or cur.fetchone()['agora']
     cur.execute("""SELECT id, email, empresa_nome, schema_name, plano_expira, funil_ultimo_email_em,
-                          reativa1_em, reativa2_em
+                          reativa1_em, reativa2_em, mp_assinatura_status
                    FROM users u
                    WHERE plano = 'trial' AND ativo = TRUE AND emails_marketing_off IS NOT TRUE
                      AND plano_expira BETWEEN %s AND %s
@@ -662,7 +708,7 @@ def rodar_reativacao(conn, enviar, app_url, preco, agora=None, descadastro=None,
     for u in cur.fetchall():
         if res['reativa1'] + res['reativa2'] >= limite:
             break
-        if not _EMAIL_OK.match(u['email'] or ''):
+        if not _EMAIL_OK.match(u['email'] or '') or u.get('mp_assinatura_status') == 'authorized':
             continue
         if u['funil_ultimo_email_em'] and agora - u['funil_ultimo_email_em'] < INTERVALO_MIN:
             continue

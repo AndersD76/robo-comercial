@@ -12,15 +12,22 @@ painel e um modal que abria no Pro de R$ 297. Daqui saem:
   - indique e ganhe: 30 dias para quem indicou quando o indicado paga e
     passa da garantia.
 
+Em 08/12/2026 (ciclo tv-pagamento-no-app) o link passou a vencer: vale 7 dias
+a partir de quando foi gerado (e-mail enviado, tela aberta). Link vencido ou
+do formato antigo, sem prazo, não abre o pagamento: leva a /assinar, que
+pede o login e abre a tela de planos da própria conta.
+
 Sem banco e sem Flask: as regras ficam testáveis isoladas.
 """
 import hmac
+import time
 from datetime import timedelta
 
 DESCONTO_1O_MES = 0.5
 CODIGO_OFERTA = '1mes50'
 GARANTIA_DIAS = 7
 PREMIO_INDICACAO_DIAS = 30
+VALIDADE_LINK_DIAS = 7
 _TAM_ASSINATURA = 24
 
 
@@ -45,24 +52,43 @@ def reais(valor):
     return f'R$ {valor:.2f}'.replace('.', ',')
 
 
-def _assinatura(segredo, uid):
-    return hmac.new(str(segredo).encode(), f'pagar:{int(uid)}'.encode(),
+def _assinatura(segredo, uid, vence):
+    # O propósito ("pagar") entra na assinatura: o mesmo segredo assina o
+    # descadastro e a indicação, e um token de um não serve no outro
+    return hmac.new(str(segredo).encode(), f'pagar:{int(uid)}:{int(vence)}'.encode(),
                     'sha256').hexdigest()[:_TAM_ASSINATURA]
 
 
-def token_pagar(segredo, uid):
-    """Token do link de pagamento. Só serve para pagar pela própria conta:
-    não mostra e-mail nem nome e não dá acesso ao painel."""
-    return f'{int(uid)}.{_assinatura(segredo, uid)}'
+def token_pagar(segredo, uid, agora=None, dias=VALIDADE_LINK_DIAS):
+    """Token do link de pagamento: <id>.<vence em (unix)>.<HMAC>. Só abre o
+    pagamento da própria conta, por `dias` dias: não mostra e-mail nem nome
+    e não dá acesso ao painel (não cria sessão)."""
+    vence = int((time.time() if agora is None else agora) + dias * 86400)
+    return f'{int(uid)}.{vence}.{_assinatura(segredo, uid, vence)}'
 
 
-def uid_do_token(segredo, token):
-    uid, _, assinatura = str(token or '').partition('.')
-    if not (uid.isascii() and uid.isdigit() and len(uid) <= 12 and assinatura):
+def _partes(token):
+    partes = str(token or '').split('.')
+    if len(partes) != 3:
         return None
-    if not hmac.compare_digest(assinatura.encode(), _assinatura(segredo, int(uid)).encode()):
+    uid, vence, assinatura = partes
+    if not (uid.isascii() and uid.isdigit() and len(uid) <= 12
+            and vence.isascii() and vence.isdigit() and len(vence) <= 11 and assinatura):
         return None
-    return int(uid)
+    return int(uid), int(vence), assinatura
+
+
+def uid_do_token(segredo, token, agora=None):
+    """Id da conta se o token é nosso, está inteiro e dentro do prazo; senão None."""
+    p = _partes(token)
+    if not p:
+        return None
+    uid, vence, assinatura = p
+    if not hmac.compare_digest(assinatura.encode(), _assinatura(segredo, uid, vence).encode()):
+        return None
+    if vence < (time.time() if agora is None else agora):
+        return None
+    return uid
 
 
 def garantia_ate(aplicado_em):

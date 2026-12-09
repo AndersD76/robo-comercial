@@ -90,7 +90,8 @@ def dados_receita(cur, hoje=None, semanas=8):
 
 def experimentos(cur):
     """Por experimento e versão: exposições (visitas de pessoa), cliques no
-    botão testado (data-cta com sufixo da versão) e cadastros atribuídos."""
+    botão testado (data-cta com sufixo da versão), cadastros atribuídos e
+    contas que pagaram (pagamento liberado)."""
     if not _existe(cur, 'eventos'):
         return []
     linhas = {}
@@ -101,7 +102,7 @@ def experimentos(cur):
     for r in _q(cur, """SELECT props->>'exp' AS exp, props->>'variante' AS v, COUNT(*) AS n
                         FROM eventos WHERE nome = 'experimento_exposto' AND props ? 'js' GROUP BY 1, 2"""):
         linhas[(r['exp'], r['v'])] = {'exp': r['exp'], 'v': r['v'], 'expostos': r['n'],
-                                      'cliques': 0, 'cadastros': 0}
+                                      'cliques': 0, 'cadastros': 0, 'pagaram': 0}
     if _existe(cur, 'cta_cliques'):
         for r in _q(cur, f"""SELECT cta, COUNT(*) AS n FROM cta_cliques
                              WHERE cta LIKE 'pseo-topo-%%' AND created_at >= {desde} GROUP BY 1"""):
@@ -114,6 +115,17 @@ def experimentos(cur):
                           AND e.value IS NOT NULL AND criado_em >= """ + desde + """ GROUP BY 1, 2"""):
         if (r['exp'], r['v']) in linhas:
             linhas[(r['exp'], r['v'])]['cadastros'] = r['n']
+    if _existe(cur, 'pagamentos'):
+        # teste_cartao mede "pagaram": conta com pagamento liberado, por versão do cadastro
+        for r in _q(cur, """SELECT e.key AS exp, e.value AS v, COUNT(DISTINCT ev.user_id) AS n
+                            FROM eventos ev, jsonb_each_text(ev.props->'experimentos') e
+                            WHERE ev.nome = 'signup_completed' AND jsonb_typeof(ev.props->'experimentos') = 'object'
+                              AND e.value IS NOT NULL AND ev.criado_em >= """ + desde + """
+                              AND EXISTS (SELECT 1 FROM pagamentos p WHERE p.user_id = ev.user_id
+                                          AND p.aplicado_em IS NOT NULL)
+                            GROUP BY 1, 2"""):
+            if (r['exp'], r['v']) in linhas:
+                linhas[(r['exp'], r['v'])]['pagaram'] = r['n']
     for x in linhas.values():
         x['taxa_clique'] = taxa(x['cliques'], x['expostos'])
     return sorted(linhas.values(), key=lambda x: (x['exp'], x['v']))

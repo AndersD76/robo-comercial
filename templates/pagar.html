@@ -17,7 +17,10 @@
     *,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
     body{font-family:'Inter',sans-serif;background:#060b18;color:#f1f5f9;min-height:100vh;padding:32px 16px 48px}
     .wrap{max-width:560px;margin:0 auto}
-    .marca{color:#818cf8;font-weight:800;font-size:18px;margin-bottom:20px;display:block;text-decoration:none}
+    .topo{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:20px}
+    .marca{color:#818cf8;font-weight:800;font-size:18px;display:block;text-decoration:none}
+    .voltar{color:#94a3b8;font-size:14px;text-decoration:none}
+    .voltar:hover{color:#e2e8f0}
     .card{background:#0d1526;border:1px solid rgba(255,255,255,.08);border-radius:18px;padding:28px 24px;margin-bottom:16px}
     h1{font-size:23px;font-weight:800;line-height:1.3;letter-spacing:-.4px;margin-bottom:10px}
     .sub{color:#94a3b8;font-size:15px;line-height:1.6}
@@ -67,7 +70,10 @@
 </head>
 <body>
 <main class="wrap" id="main">
-  <a href="/" class="marca">TurboVenda</a>
+  <div class="topo">
+    <a href="/" class="marca">TurboVenda</a>
+    {% if voltar_painel %}<a href="/dashboard" class="voltar"><i class="fa fa-chevron-left" aria-hidden="true"></i> Voltar ao painel</a>{% endif %}
+  </div>
 
   <section class="card">
     {% if expirado %}
@@ -135,7 +141,11 @@
     <div class="garantia"><i class="fa fa-shield-halved"></i>
       <div><strong>Garantia de {{ garantia_dias }} dias.</strong> Se não servir para você, clique em "Pedir devolução" no seu painel e o Mercado Pago devolve 100% do valor. Sem formulário e sem precisar falar com ninguém.</div>
     </div>
+    {% if cobranca_auto %}
+    <p class="seguro"><i class="fa fa-circle-info"></i> Sua conta já tem a cobrança automática no cartão. Pagar aqui soma 30 dias ao plano e a cobrança automática continua na data marcada; para não pagar duas vezes, <a href="/configurar#assinatura" style="color:#a5b4fc">cancele a automática em Configurações</a>.</p>
+    {% else %}
     <p class="seguro"><i class="fa fa-lock"></i> Pagamento processado pelo Mercado Pago. Sem renovação automática: você paga um mês por vez.</p>
+    {% endif %}
   </section>
 
   <section class="card" aria-labelledby="t-faq">
@@ -143,7 +153,7 @@
     <details><summary>O que acontece com meus leads se eu não assinar?</summary>
       <p>Continuam guardados na sua conta. O robô fica parado e os contatos ficam trancados até você assinar.</p></details>
     <details><summary>Vou ser cobrado todo mês sem perceber?</summary>
-      <p>Não. Não existe cobrança automática: você paga um mês por vez, por Pix ou cartão. Perto do vencimento mandamos um aviso e você renova só se quiser.</p></details>
+      {% if cobranca_auto %}<p>Sua conta tem a cobrança automática no cartão que você cadastrou no teste. Ela aparece no topo do painel, com a data e o valor, e pode ser cancelada a qualquer momento em Configurações.</p>{% else %}<p>Não. Não existe cobrança automática: você paga um mês por vez, por Pix ou cartão. Perto do vencimento mandamos um aviso e você renova só se quiser.</p>{% endif %}</details>
     <details><summary>Tem fidelidade ou multa para cancelar?</summary>
       <p>Não. Se não renovar, o plano simplesmente termina no fim do mês pago.</p></details>
     <details><summary>Pix ou cartão: o que libera mais rápido?</summary>

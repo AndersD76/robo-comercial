@@ -60,6 +60,15 @@ function urlSegura(u){u=String(u||'').trim();if(!u)return '#';if(!/^https?:\/\//
     .hdr-bot-sub  { font-size:13px; color:var(--sub); }
     .hdr-right { display:flex; align-items:center; gap:8px; }
     .hdr-clock { font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; font-weight:500; }
+    /* Celular: o cabeçalho cabia em 600 px e empurrava a página para o lado */
+    @media (max-width:600px) {
+      header { padding:0 10px; gap:6px; }
+      .hdr-sep, .hdr-bot-sub, .hdr-clock { display:none; }
+      .hdr-left { gap:8px; }
+      .hdr-right { gap:4px; }
+      .hdr-right .back-btn { padding:5px 7px; }
+      .hdr-right button[title="Tour guiado"] { display:none; }
+    }
 
     /* Status badge */
     .status-badge {
@@ -540,6 +549,13 @@ function urlSegura(u){u=String(u||'').trim();if(!u)return '#';if(!/^https?:\/\//
       display:none;
     }
     .tasks-banner.has-tasks { display:block; }
+    .entrega{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;
+      background:var(--success-lo);border:1px solid var(--success-bd);border-radius:12px;padding:14px 18px;margin:0 0 16px}
+    .entrega-txt{flex:1;min-width:220px;font-size:14px;line-height:1.5;color:var(--text2)}
+    .entrega-txt strong{display:block;color:var(--text);margin-bottom:2px}
+    .entrega-txt i{color:var(--success)}
+    .entrega-btn{display:inline-flex;align-items:center;gap:8px;background:var(--success-dk);color:#fff;
+      border-radius:8px;padding:10px 16px;font-weight:700;font-size:13px;text-decoration:none;white-space:nowrap}
   </style>
 </head>
 <body>
@@ -558,7 +574,7 @@ function urlSegura(u){u=String(u||'').trim();if(!u)return '#';if(!/^https?:\/\//
       <span id="status-txt">Parado</span>
     </div>
     <a href="/configurar" class="back-btn" style="gap:5px"><i class="fa fa-gear"></i> Config</a>
-    <button onclick="upgradeProPlano()" id="btn-upgrade" class="back-btn" style="gap:5px;background:linear-gradient(135deg,#f59e0b,#ef4444);color:#fff;border:none;cursor:pointer;display:none"><i class="fa fa-crown"></i> Upgrade Pro</button>
+    <button onclick="abrirPlano('pro','upgrade_pro')" id="btn-upgrade" class="back-btn" style="gap:5px;background:linear-gradient(135deg,#f59e0b,#ef4444);color:#fff;border:none;cursor:pointer;display:none"><i class="fa fa-crown"></i> Upgrade Pro</button>
     <span id="plano-badge" style="display:none;font-size:10px;padding:3px 8px;border-radius:6px;font-weight:700"></span>
     <button onclick="localStorage.removeItem('tv_tour_done');startTour()" class="back-btn" style="gap:5px;background:none;border:1px solid rgba(255,255,255,.08);cursor:pointer;color:#94a3b8" title="Tour guiado"><i class="fa fa-circle-question"></i></button>
     <a href="/logout" class="back-btn" style="gap:5px" aria-label="Sair"><i class="fa fa-right-from-bracket" aria-hidden="true"></i></a>
@@ -566,14 +582,19 @@ function urlSegura(u){u=String(u||'').trim();if(!u)return '#';if(!/^https?:\/\//
   </div>
 </header>
 
-<!-- Banner de countdown do trial -->
-<div id="trial-countdown-banner" style="display:none;background:linear-gradient(90deg,rgba(251,191,36,.12),rgba(239,68,68,.12));border-bottom:1px solid rgba(251,191,36,.25);padding:10px 20px;text-align:center;position:relative">
-  <span id="trial-countdown-text" style="font-size:13px;font-weight:600;color:#fbbf24"></span>
-  <a href="javascript:void(0)" onclick="upgradeProPlano()" style="display:inline-block;margin-left:12px;background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff;font-size:12px;font-weight:700;padding:5px 16px;border-radius:6px;text-decoration:none;transition:.2s">Fazer Upgrade</a>
-  <button onclick="dismissTrialBanner()" style="position:absolute;right:12px;top:50%;transform:translateY(-50%);background:none;border:none;color:#94a3b8;cursor:pointer;font-size:16px;padding:4px" title="Fechar">&times;</button>
-</div>
+{% include '_cabecalho_teste.html' %}
 
 <main id="main">
+  {% if entrega %}
+  {% if recem_cadastrado %}<script>if(typeof gtag==='function'){gtag('event','sign_up',{method:'email'});gtag('event','trial_iniciado');}</script>{% endif %}
+  <div class="entrega" role="status">
+    <div class="entrega-txt">
+      <strong><i class="fa fa-circle-check" aria-hidden="true"></i> Sua primeira busca chegou: {{ entrega.n }} contato{% if entrega.n != 1 %}s{% endif %} de {{ entrega.segmento|lower }} em {{ entrega.municipio }} - {{ entrega.uf }}.</strong>
+      <span>Telefone ou e-mail do cadastro público da Receita Federal, já na sua lista de leads abaixo. O robô segue buscando site, telefone e o sócio das outras empresas do recorte.</span>
+    </div>
+    <a href="/api/{{ bot }}/leads/export" class="entrega-btn" data-cta="primeira-busca-csv"><i class="fa fa-download" aria-hidden="true"></i> Baixar planilha (CSV)</a>
+  </div>
+  {% endif %}
 
   <div id="faixa-plano" style="display:none"></div>
   <div id="indicacao" style="display:none"></div>
@@ -698,6 +719,7 @@ function urlSegura(u){u=String(u||'').trim();if(!u)return '#';if(!/^https?:\/\//
         <select id="filter-source" aria-label="Filtrar por fonte" class="filter-select" onchange="filterLeads()">
           <option value="">Todas fontes</option>
           <option value="busca">Robô</option>
+          <option value="receita">Receita Federal</option>
           <option value="manual">Manual</option>
           <option value="api">API</option>
         </select>
@@ -3102,8 +3124,8 @@ async function loadPlano(){
     const btn=document.getElementById('btn-upgrade');
     window._tvPrecos=d.precos_txt||null;window._tvOferta=!!d.oferta_1o_mes;
     if(d.plano==='trial'){
-      btn.style.display='flex';
-      btn.innerHTML=d.oferta_1o_mes?'<i class="fa fa-bolt"></i> Assinar: 1º mês pela metade':'<i class="fa fa-bolt"></i> Assinar';
+      // O cabeçalho do teste (_cabecalho_teste.html) já traz o botão de assinar
+      btn.style.display='none';
       badge.style.display='inline-block';
       const lim=d.limite_leads||50;
       const used=d.total_leads||0;
@@ -3166,16 +3188,21 @@ function mostrarFaixa(d){
       <button onclick="pedirDevolucao(this)" style="background:none;border:1px solid rgba(255,255,255,.2);color:#cbd5e1;border-radius:8px;padding:8px 14px;cursor:pointer;white-space:nowrap">Pedir devolução</button></div>`;
     f.style.display='block';return;
   }
+  const btnOferta=d.oferta_1o_mes?'Assinar com 50% no 1º pagamento':'Assinar o Starter';
   if(!d.plano||d.plano==='trial'){
     if(d.trial_expirado){
       msg=`Seu teste acabou e o robô parou.${used?` Os ${used} leads que ele encontrou continuam salvos.`:''} Continue com o Starter${of}.`;
-      btn='Continuar com o Starter';origem='faixa_teste_acabou';
+      btn='Continuar com o Starter';origem='vencido';
     }else if(lim&&used>=lim){
       msg=`Seu robô encontrou ${used} leads e pausou no limite do teste grátis. Assine o Starter${of} e ele volta a buscar na hora, até 500 por mês.`;
-      btn='Continuar com o Starter';origem='faixa_cota';
-    }else if(used>=10&&dias!==null&&dias<=3){
+      btn='Ver planos e continuar';origem='limite';
+    }else if(used>=10&&dias!==null&&dias<=3&&!d.cobranca_auto){
       msg=`Faltam ${quando} de teste e seu robô já encontrou ${used} leads. Assine o Starter${of} para ele não parar.`;
-      btn='Assinar o Starter';origem='faixa_fim_teste';
+      btn=btnOferta;origem='faixa_fim_teste';
+    }else if(d.aha_recente&&!d.cobranca_auto){
+      // Logo depois do aha (1º lead com telefone ou e-mail): a chamada para assinar
+      msg=`Seu robô já encontrou ${used===1?'o 1º lead':used+' leads'} com telefone ou e-mail. Assine o Starter${of} e ele segue buscando depois dos ${lim||50} do teste, até 500 por mês.`;
+      btn=btnOferta;origem='aha';
     }
   }else if(d.plano==='starter'||d.plano==='pro'){
     plano=d.plano;
@@ -3183,19 +3210,21 @@ function mostrarFaixa(d){
     if(!d.ativo){
       msg=`Seu plano ${nome} venceu e o robô pausou. Renove para ele voltar a buscar.`;
       btn=`Renovar o ${nome}`;origem='faixa_vencido';
-    }else if(dias!==null&&dias<=3){
+    }else if(dias!==null&&dias<=3&&!d.cobranca_auto){
+      // cobrança automática no cartão (teste com cartão): não há o que renovar à mão
       msg=`Seu plano ${nome} vence em ${quando}. Renove com PIX: os 30 dias novos contam do fim do plano atual.`;
       btn=`Renovar o ${nome}`;origem='faixa_renovar';
     }
   }
   if(!msg){f.style.display='none';return;}
-  // Momento de valor do teste (cota cheia ou teste acabado): a oferta abre
+  // Limite de 50 leads do teste: a tela de planos (com o checkout) abre
   // sozinha uma vez por dia. Antes só a faixa: 18 cotas cheias em 90 dias e
-  // 1 abertura do pagamento (funil.py, prompt v2).
-  if((origem==='faixa_cota'||origem==='faixa_teste_acabou')&&!new URLSearchParams(location.search).get('upgrade')){
+  // 1 abertura do pagamento (funil.py, prompt v2). Teste vencido nem chega
+  // aqui: o servidor manda toda página logada para a tela de planos.
+  if(origem==='limite'){
     try{
-      const hoje=new Date().toISOString().slice(0,10),k='tv_oferta_'+origem;
-      if(localStorage.getItem(k)!==hoje){localStorage.setItem(k,hoje);setTimeout(function(){abrirPlano(plano,origem+'_auto')},1200);}
+      const hoje=new Date().toISOString().slice(0,10),k='tv_oferta_limite';
+      if(localStorage.getItem(k)!==hoje){localStorage.setItem(k,hoje);setTimeout(function(){abrirPlano(plano,'limite')},1500);}
     }catch(e){}
   }
   f.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;background:linear-gradient(135deg,rgba(99,102,241,.16),rgba(139,92,246,.1));border:1px solid rgba(99,102,241,.35);border-radius:12px;padding:14px 18px;margin:0 0 16px">
@@ -3213,149 +3242,23 @@ async function pedirDevolucao(b){
     else{b.disabled=false;b.textContent='Pedir devolução';alert(d.error||'Não deu agora. Tente de novo.');}
   }catch(e){b.disabled=false;b.textContent='Pedir devolução';}
 }
+// Toda compra passa pela mesma tela de planos (/assinar -> /pagar/<token>):
+// ela grava paywall_viewed com a origem e o Pix/cartão grava checkout_started
+// com a mesma origem (cabecalho, aha, limite, vencido, faixa_*, upgrade_pro).
 function abrirPlano(plano,origem){
-  upgradeProPlano(origem);
-  selectPlan(plano);
+  const p=(plano==='pro')?'pro':'starter';
+  location.href='/assinar?plano='+p+'&origem='+encodeURIComponent(String(origem||'painel').replace(/[^a-z0-9_]/g,'').slice(0,40)||'painel');
 }
-var _selectedPlan='starter';
-function upgradeProPlano(origem){
-  const ov=document.getElementById('overlay');
-  const P=window._tvPrecos||{starter:'R$ 97',pro:'R$ 297'}, of=!!window._tvOferta;
-  const cartao=(nome,preco,desc,id,selo)=>`<div onclick="selectPlan('${id}')" id="plan-${id}" style="flex:1;cursor:pointer;border:2px solid rgba(255,255,255,.08);border-radius:12px;padding:16px;text-align:center;transition:.2s;position:relative">
-        ${selo?`<div style="position:absolute;top:-10px;left:50%;transform:translateX(-50%);background:#16a34a;color:#fff;font-size:9px;font-weight:700;padding:2px 10px;border-radius:10px;white-space:nowrap">${selo}</div>`:''}
-        <div style="font-weight:700;color:#e2e8f0;font-size:14px">${nome}</div>
-        <div style="font-size:26px;font-weight:900;color:#818cf8;margin:6px 0">${preco}<span style="font-size:12px;font-weight:400;color:#94a3b8">${of?' no 1º mês':'/mês'}</span></div>
-        <div style="font-size:11px;color:#94a3b8">${desc}</div></div>`;
-  ov.innerHTML=`<div class="modal" style="max-width:520px;padding:28px">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px">
-      <h3 style="margin:0;color:#e2e8f0">${of?'Seu 1º mês sai pela metade':'Assinar o TurboVenda'}</h3>
-      <button onclick="document.getElementById('overlay').style.display='none'" aria-label="Fechar" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:20px">&times;</button>
-    </div>
-    <div style="display:flex;gap:10px;margin-bottom:18px;flex-wrap:wrap">
-      ${cartao('Starter',P.starter,(of?'Depois R$ 97/mês · ':'')+'500 leads/mês, e-mail, funil','starter',of?'50% OFF NO 1º MÊS':'')}
-      ${cartao('Pro',P.pro,(of?'Depois R$ 297/mês · ':'')+'Sem limite, sequências, WhatsApp','pro','')}
-    </div>
-    <button onclick="gerarPix()" id="btn-pix" class="btn-cfg" style="width:100%;padding:14px;background:linear-gradient(135deg,#22c55e,#16a34a);border:none;color:#fff;font-size:15px;font-weight:700;border-radius:10px;cursor:pointer"><i class="fa fa-qrcode"></i> <span id="txt-pix">Pagar com Pix</span></button>
-    <button onclick="pagarCartao()" id="btn-pay-card" class="btn-cfg" style="width:100%;padding:12px;margin-top:8px;font-size:14px;border-radius:10px"><i class="fa fa-credit-card"></i> Pagar com cartão</button>
-    <div id="pix-result" style="margin-top:14px;text-align:center"></div>
-    <div id="card-result" style="margin-top:8px;font-size:12px;text-align:center"></div>
-    <div style="margin-top:14px;background:rgba(34,197,94,.06);border:1px solid rgba(34,197,94,.2);border-radius:10px;padding:10px 12px;font-size:12px;color:#cbd5e1;line-height:1.5"><i class="fa fa-shield-halved" style="color:#4ade80"></i> <strong>Garantia de 7 dias</strong> na 1ª compra: se não servir, o botão "Pedir devolução" aparece aqui no painel e o Mercado Pago devolve 100%.</div>
-    <div style="text-align:center;margin-top:10px;font-size:11px;color:#7a889c"><i class="fa fa-lock"></i> Pagamento pelo Mercado Pago · sem renovação automática</div>
-  </div>`;
-  ov.style.display='flex';
-  selectPlan('starter');
-  try{navigator.sendBeacon('/api/t/evento',new Blob([JSON.stringify({nome:'paywall_viewed',origem:(typeof origem==='string'&&origem)||'modal_painel'})],{type:'application/json'}))}catch(e){}
-}
-function selectPlan(p){
-  _selectedPlan=p;
-  ['starter','pro'].forEach(x=>{const el=document.getElementById('plan-'+x);if(!el)return;
-    el.style.borderColor=x===p?'rgba(99,102,241,.6)':'rgba(255,255,255,.08)';el.style.background=x===p?'rgba(99,102,241,.08)':'';});
-  const t=document.getElementById('txt-pix');
-  if(t)t.textContent='Pagar '+((window._tvPrecos||{})[p]||'')+' com Pix';
-  const pr=document.getElementById('pix-result');if(pr)pr.innerHTML='';
-}
-async function gerarPix(){
-  document.getElementById('pix-result').innerHTML='<i class="fa fa-spinner fa-spin"></i> Gerando o Pix...';
-  try{
-    const r=await fetch('/api/pagamento/pix',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({plano:_selectedPlan})});
-    const d=await r.json();
-    if(d.ok){
-      document.getElementById('pix-result').innerHTML=`
-        <div style="background:#0d1526;border:1px solid rgba(34,197,94,.2);border-radius:10px;padding:16px">
-          ${d.qr_code_base64?`<img src="data:image/png;base64,${d.qr_code_base64}" alt="QR Code do Pix" style="width:200px;height:200px;margin:0 auto;display:block;border-radius:8px;background:#fff;padding:6px">`:''}
-          <div style="margin-top:12px"><label style="font-size:10px;color:#94a3b8">Código Pix (toque para copiar)</label>
-          <div style="background:#111d35;padding:8px;border-radius:6px;font-size:10px;word-break:break-all;color:#cbd5e1;cursor:pointer" onclick="navigator.clipboard.writeText(this.innerText);this.style.color='#22c55e'">${esc(d.qr_code||'')}</div></div>
-          <p id="pix-status" style="font-size:12px;color:#22c55e;margin-top:10px"><i class="fa fa-spinner fa-spin"></i> Aguardando o pagamento. Esta tela confirma sozinha assim que o Pix cair.</p>
-        </div>`;
-      if(d.payment_id)_pixAcompanhar(d.payment_id);
-    }else{
-      document.getElementById('pix-result').innerHTML=`<p style="color:#f87171">${esc(d.error||'Erro')}</p>`;
-    }
-  }catch(e){document.getElementById('pix-result').innerHTML='<p style="color:#f87171">Erro de conexão</p>';}
-}
-// Cartão pelo checkout do Mercado Pago (cartão salvo, parcelamento e a tela que o cliente já conhece)
-async function pagarCartao(){
-  const out=document.getElementById('card-result');
-  out.innerHTML='<i class="fa fa-spinner fa-spin" style="color:#818cf8"></i> Abrindo o pagamento...';
-  try{
-    const r=await fetch('/api/checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({plano:_selectedPlan})});
-    const d=await r.json();
-    if(d.ok&&d.init_point){location.href=d.init_point;return;}
-    out.innerHTML=`<span style="color:#f87171">${esc(d.error||'Não deu para abrir o pagamento agora')}</span>`;
-  }catch(e){out.innerHTML='<span style="color:#f87171">Erro de conexão</span>';}
-}
-// Pix: o servidor confere com o Mercado Pago a cada 5 s enquanto o QR está na tela
-let _pixTimer=null;
-function _pixAcompanhar(id){
-  if(_pixTimer)clearInterval(_pixTimer);
-  const inicio=Date.now();
-  _pixTimer=setInterval(async()=>{
-    if(Date.now()-inicio>30*60*1000){clearInterval(_pixTimer);return;}
-    try{
-      const r=await fetch('/api/pagamento/status/'+id);
-      const d=await r.json();
-      if(d.status==='approved'){
-        clearInterval(_pixTimer);
-        const st=document.getElementById('pix-status');
-        if(st)st.innerHTML='<i class="fa fa-circle-check"></i> Pagamento confirmado! Plano ativado.';
-                setTimeout(()=>{location.href='/dashboard'},2500);
-      }
-    }catch(e){}
-  },5000);
-}
+function upgradeProPlano(origem){abrirPlano('starter',origem);}
 // Carrega plano ao iniciar
 loadPlano();
 
 // ========================
-// TRIAL COUNTDOWN BANNER
-// ========================
-(async function(){
-  try{
-    const r=await fetch('/api/meu-plano');
-    if(!r.ok) return;
-    const d=await r.json();
-    if(d.plano==='trial' && d.expira){
-      const exp=new Date(d.expira);
-      const now=new Date();
-      const diffMs=exp-now;
-      const diffDays=Math.ceil(diffMs/(1000*60*60*24));
-      if(diffDays>0 && diffDays<=7 && !sessionStorage.getItem('tv_trial_banner_dismissed')){
-        const banner=document.getElementById('trial-countdown-banner');
-        const txt=document.getElementById('trial-countdown-text');
-        if(banner && txt){
-          const label=diffDays===1?'Seu trial expira amanhã':'Seu trial expira em '+diffDays+' dias';
-          txt.innerHTML='<i class="fa fa-clock" style="margin-right:6px"></i>'+label+' — assine para não perder seus leads';
-          banner.style.display='block';
-        }
-      }
-    }
-  }catch(e){}
-})();
-function dismissTrialBanner(){
-  const b=document.getElementById('trial-countdown-banner');
-  if(b) b.style.display='none';
-  sessionStorage.setItem('tv_trial_banner_dismissed','1');
-}
-
-// ========================
-// AUTO-OPEN UPGRADE MODAL (via ?upgrade= param)
+// LINKS ANTIGOS (?upgrade=starter|pro): vão para a tela de planos
 // ========================
 (function(){
-  const params=new URLSearchParams(window.location.search);
-  const upgradePlan=params.get('upgrade');
-  if(upgradePlan && (upgradePlan==='starter'||upgradePlan==='pro')){
-    // Pequeno delay para garantir que o DOM esta pronto
-    setTimeout(function(){
-      upgradeProPlano('link_assinar');
-      selectPlan(upgradePlan);
-    },300);
-    // Limpar o param da URL sem recarregar
-    if(window.history.replaceState){
-      const url=new URL(window.location);
-      url.searchParams.delete('upgrade');
-      window.history.replaceState({},'',url);
-    }
-  }
+  const upgradePlan=new URLSearchParams(window.location.search).get('upgrade');
+  if(upgradePlan==='starter'||upgradePlan==='pro')abrirPlano(upgradePlan,'link_assinar');
 })();
 
 // ========================

@@ -1,0 +1,18 @@
+{# Teste grátis em andamento: dias que faltam e o botão de assinar (ciclo
+   tv-pagamento-no-app, 08/12/2026). Vem de _info_teste() no app; leva à tela
+   de planos com origem=cabecalho (paywall_viewed e checkout_started).
+   Teste com cartão (teste.cobranca): mostra a data e o valor da 1ª cobrança
+   automática e leva ao cancelamento, em vez do botão de assinar. #}
+{% if teste %}
+<div class="tv-teste" role="region" aria-label="Seu teste grátis">
+  <span><i class="fa fa-clock" aria-hidden="true"></i>Teste grátis:
+    <strong>{% if teste.dias <= 1 %}último dia{% else %}faltam {{ teste.dias }} dias{% endif %}</strong>
+    (até {{ teste.expira }}){% if teste.cobranca %} · 1ª cobrança no cartão em {{ teste.cobranca.data }}: {{ teste.cobranca.valor }}{% endif %}</span>
+  {% if teste.cobranca %}
+  <a href="/configurar#assinatura" class="tv-teste-btn" data-cta="cabecalho-cobranca">Ver ou cancelar a cobrança</a>
+  {% else %}
+  <a href="/assinar?plano=starter&amp;origem=cabecalho" class="tv-teste-btn" data-cta="cabecalho-assinar">
+    {% if teste.oferta %}Assinar com 50% no 1º pagamento{% else %}Assinar o TurboVenda{% endif %}</a>
+  {% endif %}
+</div>
+{% endif %}
