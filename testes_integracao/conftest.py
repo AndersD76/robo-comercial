@@ -73,7 +73,7 @@ def pytest_sessionfinish(session, exitstatus):
 def sem_efeitos_externos(monkeypatch):
     """Nada sai do teste: robô não liga, e-mail é capturado."""
     enviados = []
-    monkeypatch.setattr(A, '_ligar_robo_primeira_vez_ao_fundo', lambda schema: None)
+    monkeypatch.setattr(A, '_ligar_robo_primeira_vez_ao_fundo', lambda schema, **kw: None)
     monkeypatch.setattr(A, '_send_system_email', lambda para, assunto, html: enviados.append((para, assunto, html)) or True)
     A._sessoes_cache.clear()
     return enviados
